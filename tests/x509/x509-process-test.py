@@ -10,7 +10,9 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import WOLFSSL_BIN, CERTS_DIR, run_wolfssl, test_main
+from wolfclu_test import (
+    WOLFSSL_BIN, CERTS_DIR, no_filesystem, run_wolfssl, test_main
+)
 
 TESTS_X509_DIR = os.path.dirname(os.path.abspath(__file__))
 HAS_OPENSSL = shutil.which("openssl") is not None
@@ -114,6 +116,7 @@ def _find_line(lines, text):
     return hits[0] if len(hits) == 1 else -1
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestX509ProcessValid(unittest.TestCase):
     """run1: valid PEM/DER format conversions and combined file handling."""
 
@@ -265,6 +268,7 @@ class TestX509ProcessValid(unittest.TestCase):
                          "combined PEM output differs from original")
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestX509ProcessInvalidInput(unittest.TestCase):
     """run2: invalid argument combinations should fail."""
 
@@ -322,6 +326,7 @@ class TestX509ProcessInvalidInput(unittest.TestCase):
         self._fail("-outform", "-noout")
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestX509ProcessValidFiles(unittest.TestCase):
     """run3: valid input file operations and field extraction."""
 
@@ -478,6 +483,7 @@ class TestX509ProcessValidFiles(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestX509ProcessInvalidFiles(unittest.TestCase):
     """run4: invalid input files should fail."""
 
@@ -534,6 +540,7 @@ class TestX509ProcessInvalidFiles(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestMalformedArguments(unittest.TestCase):
     """ Regression: for malformed arguments """
 
@@ -548,6 +555,7 @@ class TestMalformedArguments(unittest.TestCase):
         self.assertGreater(len(r.stderr), 0)
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestX509ModulusNoout(unittest.TestCase):
     """Regression: x509 -modulus -noout must not crash."""
 
@@ -562,6 +570,7 @@ class TestX509ModulusNoout(unittest.TestCase):
                                 "{}".format(r.returncode))
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestX509MlDsaText(unittest.TestCase):
     """x509 -text on a pure ML-DSA-44 certificate."""
 
@@ -571,12 +580,6 @@ class TestX509MlDsaText(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        config_log = os.path.join(".", "config.log")
-        if os.path.isfile(config_log):
-            with open(config_log, "r") as f:
-                if "disable-filesystem" in f.read():
-                    raise unittest.SkipTest("filesystem support disabled")
-
         r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out",
                         "mldsa509-probe", "-output", "keypair",
                         "-outform", "pem")
@@ -635,6 +638,7 @@ class TestX509MlDsaText(unittest.TestCase):
                         "-pubkey did not match the cert's public key")
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestX509MlDsaDualAlgText(unittest.TestCase):
     """x509 -text on chimera certs with ML-DSA-44 as the alternative alg."""
 
@@ -649,12 +653,6 @@ class TestX509MlDsaDualAlgText(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        config_log = os.path.join(".", "config.log")
-        if os.path.isfile(config_log):
-            with open(config_log, "r") as f:
-                if "disable-filesystem" in f.read():
-                    raise unittest.SkipTest("filesystem support disabled")
-
         # '-altextend' is only built with WOLFSSL_DUAL_ALG_CERTS and
         # HAVE_DILITHIUM, the same pair that gates printing the alt extensions.
         r = run_wolfssl("ca", "-help")
