@@ -8,7 +8,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import CERTS_DIR, run_wolfssl, test_main
+from wolfclu_test import CERTS_DIR, no_filesystem, run_wolfssl, test_main
 
 ML_DSA_SETS = (44, 65, 87)
 
@@ -26,18 +26,13 @@ mjFbl5Ihf/DPGNqREQI0huggWDMLgDSJ2A==
 -----END EC PRIVATE KEY-----"""
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class PkeyTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
         if not os.path.isdir(CERTS_DIR):
             raise unittest.SkipTest("certs directory not found")
-
-        config_log = os.path.join(".", "config.log")
-        if os.path.isfile(config_log):
-            with open(config_log, "r") as f:
-                if "disable-filesystem" in f.read():
-                    raise unittest.SkipTest("filesystem support disabled")
 
     def _cleanup(self, *files):
         for f in files:
@@ -112,17 +107,12 @@ class PkeyTest(unittest.TestCase):
             self.assertIn("BEGIN PUBLIC KEY", f.read())
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class PkeyMlDsaTest(unittest.TestCase):
     """ML-DSA PEM<->DER conversion through `wolfssl pkey`."""
 
     @classmethod
     def setUpClass(cls):
-        config_log = os.path.join(".", "config.log")
-        if os.path.isfile(config_log):
-            with open(config_log, "r") as f:
-                if "disable-filesystem" in f.read():
-                    raise unittest.SkipTest("filesystem support disabled")
-
         r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out",
                         "mldsa-probe", "-output", "keypair", "-outform", "pem")
         for path in ("mldsa-probe.priv", "mldsa-probe.pub"):
