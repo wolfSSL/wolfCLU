@@ -235,6 +235,13 @@ class _CountingResult(unittest.TextTestResult):
         super().addExpectedFailure(test, err)
         self.ran += 1
 
+    def addSubTest(self, test, subtest, err):
+        # A parent test whose subtests mix passes and skips never reaches
+        # addSuccess, so count each passing subtest here.
+        super().addSubTest(test, subtest, err)
+        if err is None:
+            self.ran += 1
+
 
 class _CountingRunner(unittest.TextTestRunner):
     resultclass = _CountingResult

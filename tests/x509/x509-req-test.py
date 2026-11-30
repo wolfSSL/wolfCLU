@@ -789,6 +789,7 @@ class TestX509ReqExtensions(unittest.TestCase):
         self.assertIn("CA:TRUE", r2.stdout)
 
 
+@unittest.skipIf(no_filesystem(), "filesystem support disabled")
 class TestX509ReqLargeExtensions(unittest.TestCase):
     """Test x509 -req when the added extensions outgrow the input PEM.
 
