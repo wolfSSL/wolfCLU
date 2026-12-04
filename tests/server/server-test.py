@@ -96,10 +96,11 @@ class ServerClientTest(unittest.TestCase):
         self.assertEqual(server_rc, 0)
 
     def test_server_handshake_failure(self):
-        """Failed handshake: s_server must report failure (exit 255)."""
+        """Failed handshake: s_server must exit with WOLFCLU_FATAL_ERROR."""
         server_rc, client = self._run_server_client("ca-ecc-cert.pem")
         self.assertNotEqual(client.returncode, 0)
-        self.assertEqual(server_rc, 255)
+        # -1 is 255 on POSIX and 0xFFFFFFFF on Windows
+        self.assertEqual(server_rc & 0xFF, 255)
 
 
 if __name__ == "__main__":
