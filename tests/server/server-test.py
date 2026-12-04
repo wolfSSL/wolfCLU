@@ -35,11 +35,12 @@ class ServerClientTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("s_server", r.stdout + r.stderr)
 
-    def test_server_client(self):
-        """Start s_server, connect with s_client, verify handshake.
+    def _run_server_client(self, client_ca):
+        """Run s_server for one connection and an s_client using client_ca.
 
         Exercises the -CAfile, -version, -naccept and -www argument-parsing
         branches in clu_server_setup.c in addition to the basic handshake.
+        Returns (server returncode, client CompletedProcess).
         """
         readyfile = "readyfile"
         if os.path.exists(readyfile):
@@ -75,19 +76,31 @@ class ServerClientTest(unittest.TestCase):
             client = subprocess.run(
                 [WOLFSSL_BIN, "s_client", "-connect",
                  "127.0.0.1:{}".format(port),
-                 "-CAfile", os.path.join(CERTS_DIR, "ca-cert.pem"),
+                 "-CAfile", os.path.join(CERTS_DIR, client_ca),
                  "-verify_return_error", "-disable_stdin_check"],
                 capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
             )
-            self.assertEqual(client.returncode, 0,
-                             f"s_client failed: {client.stderr}")
+            server_rc = server.wait(timeout=30)
         finally:
-            server.terminate()
-            try:
-                server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+            if server.poll() is None:
                 server.kill()
                 server.wait()
+
+        return server_rc, client
+
+    def test_server_client(self):
+        """Successful handshake: both client and server exit 0."""
+        server_rc, client = self._run_server_client("ca-cert.pem")
+        self.assertEqual(client.returncode, 0,
+                         f"s_client failed: {client.stderr}")
+        self.assertEqual(server_rc, 0)
+
+    def test_server_handshake_failure(self):
+        """Failed handshake: s_server must exit with WOLFCLU_FATAL_ERROR."""
+        server_rc, client = self._run_server_client("ca-ecc-cert.pem")
+        self.assertNotEqual(client.returncode, 0)
+        # -1 is 255 on POSIX and 0xFFFFFFFF on Windows
+        self.assertEqual(server_rc & 0xFF, 255)
 
 
 if __name__ == "__main__":
