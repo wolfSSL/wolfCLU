@@ -1666,6 +1666,7 @@ THREAD_RETURN WOLFSSL_THREAD server_test(void* args)
     int usePqc = 0;
     char* pqcAlg = NULL;
     int exitWithRet = 0;
+    int acceptErr = 0;
     int loadCertKeyIntoSSLObj = 0;
 
 #ifdef HAVE_ENCRYPT_THEN_MAC
@@ -3431,6 +3432,7 @@ THREAD_RETURN WOLFSSL_THREAD server_test(void* args)
                                                 ERR_error_string(err, buffer));
             if (!exitWithRet) {
                 fprintf(stderr, "SSL_accept failed\n");
+                acceptErr = (err != 0) ? err : WOLFSSL_FATAL_ERROR;
             } else {
                 /* cleanup */
                 SSL_free(ssl); ssl = NULL;
@@ -3824,7 +3826,7 @@ THREAD_RETURN WOLFSSL_THREAD server_test(void* args)
     CloseSocket(sockfd);
     SSL_CTX_free(ctx); ctx = NULL;
 
-    ((func_args*)args)->return_code = 0;
+    ((func_args*)args)->return_code = acceptErr;
 
 exit:
 
