@@ -614,6 +614,12 @@ int wolfCLU_pKeySetup(int argc, char** argv)
         }
     }
 
+    /* genkey writes ML-DSA private keys without their public key, so derive
+     * it before printing it out (no-op for other keys and for -pubin) */
+    if (ret == WOLFCLU_SUCCESS && pubOut == 1 && pubIn == 0 && pkey != NULL) {
+        ret = wolfCLU_PKeyAddMlDsaPub(&pkey);
+    }
+
     /* print out the public key only */
     if (ret == WOLFCLU_SUCCESS && pubOut == 1) {
         if (pkey != NULL) {

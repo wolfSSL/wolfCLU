@@ -433,6 +433,10 @@ int wolfCLU_certSetup(int argc, char **argv)
             wolfCLU_LogError("Error reading key from file");
             ret = USER_INPUT_ERROR;
         }
+        /* genkey ML-DSA keys have no public key: derive it, as req and ca do */
+        if (ret == WOLFCLU_SUCCESS) {
+            ret = wolfCLU_PKeyAddMlDsaPub(&privkey);
+        }
         wolfSSL_BIO_free(keyIn);
         keyIn = NULL;
     }

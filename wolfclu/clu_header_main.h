@@ -88,6 +88,25 @@ extern "C" {
     #include <wolfssl/wolfcrypt/fips_test.h>
 #endif
 
+#ifdef HAVE_DILITHIUM
+    #include <wolfssl/wolfcrypt/dilithium.h>
+#endif
+
+/* wc_MlDsaKey_MakePublicKey() is available, so wolfCLU can derive the public
+ * key of an ML-DSA private key that was saved without it, such as one from
+ * genkey. Set by configure, by wolfSSL's own WC_MLDSA_HAVE_MAKE_PUBLIC_KEY
+ * (which lets Windows/IDE builds, which do not run configure, get it), or
+ * predefined. */
+#if defined(WC_MLDSA_HAVE_MAKE_PUBLIC_KEY) && \
+    !defined(WOLFCLU_HAVE_MLDSA_DERIVE_PUB)
+    #define WOLFCLU_HAVE_MLDSA_DERIVE_PUB
+#endif
+#if !defined(HAVE_DILITHIUM) || defined(WOLFSSL_MLDSA_ASSIGN_KEY) || \
+    defined(WOLFSSL_MLDSA_NO_MAKE_KEY) || defined(WOLFSSL_MLDSA_NO_ASN1) || \
+    defined(WOLFSSL_MLDSA_VERIFY_ONLY) || !defined(WOLFSSL_MLDSA_PRIVATE_KEY)
+    #undef WOLFCLU_HAVE_MLDSA_DERIVE_PUB
+#endif
+
 #ifndef NO_MD5
     #include <wolfssl/wolfcrypt/md5.h>
 #endif
@@ -594,6 +613,17 @@ enum wc_HashType wolfCLU_StringToHashType(char* in);
  *  WOLFCLU_KEYTYPE_MLDSA for every ML-DSA level (the level is in the key).
  */
 int wolfCLU_GetTypeFromPKEY(WOLFSSL_EVP_PKEY* key);
+
+#ifndef WOLFCLU_NO_FILESYSTEM
+/**
+ * @brief gives a loaded ML-DSA private key its public key. With the
+ *  WOLFCLU_HAVE_MLDSA_DERIVE_PUB build flag (set by configure when this wolfSSL
+ *  links the wc_MlDsaKey functions) the public key is derived and *pkey is
+ *  replaced. Without it the key is left as loaded, and wolfSSL decides whether
+ *  it can use it. Other key types are left alone.
+ */
+int wolfCLU_PKeyAddMlDsaPub(WOLFSSL_EVP_PKEY** pkey);
+#endif
 
 
 /**
