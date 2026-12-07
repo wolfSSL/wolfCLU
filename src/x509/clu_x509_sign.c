@@ -86,6 +86,21 @@ WOLFCLU_CERT_SIGN* wolfCLU_CertSignNew(void)
 }
 
 
+/* returns 1 if keyType is a CA key type held as a WOLFSSL_EVP_PKEY */
+static int wolfCLU_CertSignKeyIsPkey(int keyType)
+{
+    switch (keyType) {
+        case RSAk:
+        case ECDSAk:
+    #ifdef HAVE_DILITHIUM
+        case WOLFCLU_KEYTYPE_MLDSA:
+    #endif
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 int wolfCLU_CertSignFree(WOLFCLU_CERT_SIGN* csign)
 {
     int ret = WOLFCLU_SUCCESS;
@@ -123,11 +138,7 @@ int wolfCLU_CertSignFree(WOLFCLU_CERT_SIGN* csign)
         }
         wolfSSL_BIO_free(csign->randFile);
         wolfSSL_X509_free(csign->ca);
-        if (csign->keyType == RSAk || csign->keyType == ECDSAk
-        #ifdef HAVE_DILITHIUM
-                || csign->keyType == ML_DSA_87k
-        #endif
-        ) {
+        if (wolfCLU_CertSignKeyIsPkey(csign->keyType)) {
             wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
         }
         XFREE(csign, HEAP_HINT, DYNAMIC_TYPE_CERT);
@@ -191,7 +202,6 @@ void wolfCLU_CertSignSetHash(WOLFCLU_CERT_SIGN* csign,
 }
 
 
-/* take ownership of 'ca' or 'key' passed in */
 void wolfCLU_CertSignSetCA(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* ca,
         void* key, int keyType)
 {
@@ -203,22 +213,21 @@ void wolfCLU_CertSignSetCA(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* ca,
         }
 
         if (key != NULL) {
-            switch (keyType) {
-                case RSAk:
-                case ECDSAk:
-            #ifdef HAVE_DILITHIUM
-                case ML_DSA_87k:
-            #endif
-                    if (wolfSSL_EVP_PKEY_up_ref((WOLFSSL_EVP_PKEY*)key)
-                            == WOLFSSL_SUCCESS) {
-                        wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
-                        csign->caKey.pkey = (WOLFSSL_EVP_PKEY*)key;
-                    }
-                    break;
-
-                default:
-                    WOLFCLU_LOG(WOLFCLU_E0,
-                            "keytype needs added to wolfCLU_CertSignSetCA");
+            if (wolfCLU_CertSignKeyIsPkey(keyType)) {
+                /* up-ref the new key before freeing the old one, in case
+                 * they are the same object */
+                if (wolfSSL_EVP_PKEY_up_ref((WOLFSSL_EVP_PKEY*)key)
+                        == WOLFSSL_SUCCESS) {
+                    wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
+                    csign->caKey.pkey = (WOLFSSL_EVP_PKEY*)key;
+                }
+            }
+            else {
+                /* keyType is about to stop being a pkey type, and
+                 * CertSignFree only frees caKey.pkey for those, so release
+                 * the stored key here */
+                wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
+                csign->caKey.pkey = NULL;
             }
             csign->keyType = keyType;
         }
@@ -1271,7 +1280,7 @@ static int _checkPolicy(WOLFSSL_X509_NAME* issuer, WOLFSSL_X509_NAME* subject,
  */
 int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
 {
-    const WOLFSSL_EVP_MD* md;
+    const WOLFSSL_EVP_MD* md = NULL;
     WOLFSSL_BIO* out = NULL;
 
     int ret = WOLFCLU_SUCCESS;
@@ -1308,8 +1317,9 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
         }
     }
 
-    /* set hash for signature */
-    if (ret == WOLFCLU_SUCCESS) {
+    /* set hash for signature. ML-DSA takes its signature algorithm from the
+     * key and has no separate digest, so default_md does not apply to it. */
+    if (ret == WOLFCLU_SUCCESS && csign->keyType != WOLFCLU_KEYTYPE_MLDSA) {
         if (csign->hashType == WC_HASH_TYPE_MD5) {
         #ifndef NO_MD5
             md = wolfSSL_EVP_md5();
@@ -1392,8 +1402,9 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
     }
 
     /* sign the certificate */
-    if (ret == WOLFCLU_SUCCESS &&
-            (csign->keyType == RSAk || csign->keyType == ECDSAk)) {
+    if (ret == WOLFCLU_SUCCESS && wolfCLU_CertSignKeyIsPkey(csign->keyType)) {
+        /* for ML-DSA, wolfSSL_X509_sign() picks the signature algorithm from
+         * the key and ignores md */
         if (wolfSSL_X509_check_private_key(csign->ca, csign->caKey.pkey) !=
                 WOLFSSL_SUCCESS) {
             wolfCLU_LogError("Private key does not match with CA");
@@ -1406,19 +1417,17 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
             ret = WOLFCLU_FATAL_ERROR;
         }
     }
-#ifdef HAVE_DILITHIUM
-    /* ML-DSA: wolfSSL_X509_sign() itself resolves the ML-DSA level/sig type
-     * from the WOLFSSL_EVP_PKEY and ignores `md`. */
-    else if (ret == WOLFCLU_SUCCESS && csign->keyType == ML_DSA_87k) {
-        if (wolfSSL_X509_sign(x509, csign->caKey.pkey, md) <= 0) {
-            wolfCLU_LogError("Error signing certificate");
-            ret = WOLFCLU_FATAL_ERROR;
+    else if (ret == WOLFCLU_SUCCESS) {
+        /* never write out a certificate that was not signed; keyType is
+         * only set once a CA key has been given */
+        if (csign->keyType == 0) {
+            wolfCLU_LogError("No CA private key set for signing");
         }
+        else {
+            wolfCLU_LogError("Unsupported key type for CA signing");
+        }
+        ret = WOLFCLU_FATAL_ERROR;
     }
-#endif
-    /* @TODO else case here could get the tbs buffer or just the der of the
-     * x509 struct and use a different method for signing and creating the
-     * certificate */
 
     /* check if unique subject name is required */
     if (ret == WOLFCLU_SUCCESS && csign->unique == 1) {
