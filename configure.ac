@@ -145,6 +145,35 @@ AC_CHECK_FUNC([wc_EncodeObjectId],
     [],
     [AM_CFLAGS="$AM_CFLAGS -DNO_WC_ENCODE_OBJECT_ID"])
 
+# wolfCLU derives the public key of an ML-DSA private key (genkey writes it
+# without one). That needs every wc_MlDsaKey call in wolfCLU_PKeyAddMlDsaPub
+# to be built and linked in this wolfSSL, so probe all of them through the real
+# headers. Taking the address keeps the link check honest under optimization.
+AC_MSG_CHECKING([for the wc_MlDsaKey functions used to derive ML-DSA public keys])
+# Function pointers are cast to a function pointer type, not to void*, which
+# ISO C does not define and -Wpedantic -Werror rejects. A failed probe defines
+# WOLFCLU_NO_MLDSA_DERIVE_PUB so wolfclu/clu_header_main.h does not turn
+# derivation back on from WC_MLDSA_HAVE_MAKE_PUBLIC_KEY.
+AC_LINK_IFELSE(
+  [AC_LANG_PROGRAM([[#include <wolfssl/options.h>
+#include <wolfssl/wolfcrypt/wc_mldsa.h>]],
+                   [[void (*volatile fns[])(void) = {
+    (void (*)(void))wc_MlDsaKey_Init,
+    (void (*)(void))wc_MlDsaKey_PrivateKeyDecode,
+    (void (*)(void))wc_MlDsaKey_MakePublicKey,
+    (void (*)(void))wc_MlDsaKey_KeyToDer,
+    (void (*)(void))wc_MlDsaKey_Free
+};
+(void)fns;]])],
+  [AM_CFLAGS="$AM_CFLAGS -DWOLFCLU_HAVE_MLDSA_DERIVE_PUB"
+   WOLFCLU_MLDSA_DERIVE=1
+   AC_MSG_RESULT([yes])],
+  [AM_CFLAGS="$AM_CFLAGS -DWOLFCLU_NO_MLDSA_DERIVE_PUB"
+   WOLFCLU_MLDSA_DERIVE=0
+   AC_MSG_RESULT([no])])
+# the tests read this to know whether genkey ML-DSA keys must be derivable
+AC_SUBST([WOLFCLU_MLDSA_DERIVE])
+
 
 ###############################################
 #                                             #

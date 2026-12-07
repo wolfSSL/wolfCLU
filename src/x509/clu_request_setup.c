@@ -863,6 +863,10 @@ int wolfCLU_requestSetup(int argc, char** argv)
             ret = USER_INPUT_ERROR;
         }
 
+        if (ret == WOLFCLU_SUCCESS) {
+            ret = wolfCLU_PKeyAddMlDsaPub(&pkey);
+        }
+
         if (ret == WOLFCLU_SUCCESS &&
                 wolfSSL_X509_set_pubkey(x509, pkey) != WOLFSSL_SUCCESS) {
             ret = WOLFCLU_FATAL_ERROR;

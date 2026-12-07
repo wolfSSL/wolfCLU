@@ -261,6 +261,9 @@ int wolfCLU_CASetup(int argc, char** argv)
             wolfCLU_LogError("Error reading key from file");
             ret = USER_INPUT_ERROR;
         }
+        else {
+            ret = wolfCLU_PKeyAddMlDsaPub(&pkey);
+        }
     }
 
     if (ret == WOLFCLU_SUCCESS && out != NULL) {

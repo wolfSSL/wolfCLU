@@ -1808,6 +1808,23 @@ WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
             else {
                 caKey = wolfSSL_PEM_read_bio_PrivateKey(in, NULL, NULL, NULL);
                 wolfSSL_BIO_free(in);
+                if (caKey == NULL) {
+                    wolfCLU_LogError("Unable to read private key file %s",
+                            tmp);
+                    (void)wolfCLU_CertSignFree(ret);
+                    ret = NULL;
+                }
+                else if (wolfCLU_PKeyAddMlDsaPub(&caKey) != WOLFCLU_SUCCESS) {
+                    /* fail the load here, as the other config errors do,
+                     * rather than hand back a signer with no key */
+                    wolfSSL_EVP_PKEY_free(caKey);
+                    caKey = NULL;
+                    (void)wolfCLU_CertSignFree(ret);
+                    ret = NULL;
+                    /* CertSignFree() freed conf (ret->config); the end of
+                     * this function must not free it again */
+                    conf = NULL;
+                }
             }
         }
     }
