@@ -1040,29 +1040,4 @@ int wolfCLU_readConfig(WOLFSSL_X509* x509, char* config, char* sect, char* ext)
     return ret;
 }
 
-
-int wolfCLU_GetTypeFromPKEY(WOLFSSL_EVP_PKEY* key)
-{
-    int keyType = 0;
-
-    switch (wolfSSL_EVP_PKEY_base_id(key)) {
-        case EVP_PKEY_RSA:
-            keyType = RSAk;
-            break;
-
-        case EVP_PKEY_DSA:
-            keyType = DSAk;
-            break;
-
-        case EVP_PKEY_EC:
-            keyType = ECDSAk;
-            break;
-
-        case EVP_PKEY_DH:
-            keyType = DHk;
-            break;
-    }
-    return keyType;
-}
-
 #endif /* !WOLFCLU_NO_FILESYSTEM */

@@ -58,12 +58,8 @@ struct WOLFCLU_CERT_SIGN {
     WOLFSSL_CONF* config;
     char* crl;
     char* crlDir;
-    union caKey {
-        WOLFSSL_EVP_PKEY* pkey;
-        /* other key options*/
-    } caKey;
+    WOLFSSL_EVP_PKEY* caKey;
     int days;
-    int keyType;
     int crlNumber;
     word32 policy; /* bitmap of policy restrictions */
     enum wc_HashType hashType;
@@ -123,7 +119,7 @@ int wolfCLU_CertSignFree(WOLFCLU_CERT_SIGN* csign)
         }
         wolfSSL_BIO_free(csign->randFile);
         wolfSSL_X509_free(csign->ca);
-        wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
+        wolfSSL_EVP_PKEY_free(csign->caKey);
         XFREE(csign, HEAP_HINT, DYNAMIC_TYPE_CERT);
     }
     return ret;
@@ -185,11 +181,11 @@ void wolfCLU_CertSignSetHash(WOLFCLU_CERT_SIGN* csign,
 }
 
 
-/* take ownership of 'ca' or 'key' passed in */
+/* Sets the CA cert and key, releasing any set before. csign takes its own
+ * reference to 'ca' and 'key', so the caller must still free them. */
 void wolfCLU_CertSignSetCA(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* ca,
-        void* key, int keyType)
+        WOLFSSL_EVP_PKEY* key)
 {
-    /* csign takes its own reference; the caller still frees its copy */
     if (csign != NULL) {
         if (ca != NULL && wolfSSL_X509_up_ref(ca) == WOLFSSL_SUCCESS) {
             wolfSSL_X509_free(csign->ca);
@@ -197,15 +193,13 @@ void wolfCLU_CertSignSetCA(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* ca,
         }
 
         if (key != NULL) {
-            if (wolfSSL_EVP_PKEY_up_ref((WOLFSSL_EVP_PKEY*)key)
-                    == WOLFSSL_SUCCESS) {
-                wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
-                csign->caKey.pkey = (WOLFSSL_EVP_PKEY*)key;
+            if (wolfSSL_EVP_PKEY_up_ref(key) == WOLFSSL_SUCCESS) {
+                wolfSSL_EVP_PKEY_free(csign->caKey);
+                csign->caKey = key;
             }
             else {
                 wolfCLU_LogError("Unable to take reference to CA key");
             }
-            csign->keyType = keyType;
         }
     }
 }
@@ -1378,14 +1372,19 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
 
     /* sign the certificate */
     if (ret == WOLFCLU_SUCCESS) {
-        if (wolfSSL_X509_check_private_key(csign->ca, csign->caKey.pkey) !=
+        if (csign->caKey == NULL) {
+            wolfCLU_LogError("No CA private key, use -keyfile or private_key "
+                    "in config");
+            ret = WOLFCLU_FATAL_ERROR;
+        }
+        else if (wolfSSL_X509_check_private_key(csign->ca, csign->caKey) !=
                 WOLFSSL_SUCCESS) {
             wolfCLU_LogError("Private key does not match with CA");
             ret = WOLFCLU_FATAL_ERROR;
         }
 
         if (ret == WOLFCLU_SUCCESS &&
-                wolfSSL_X509_sign(x509, csign->caKey.pkey, md) <= 0) {
+                wolfSSL_X509_sign(x509, csign->caKey, md) <= 0) {
             wolfCLU_LogError("Error signing certificate");
             ret = WOLFCLU_FATAL_ERROR;
         }
@@ -1626,7 +1625,6 @@ static int wolfCLU_ParsePolicy(WOLFCLU_CERT_SIGN* csigner, char* sect)
 /* returns a new WOLFSSL_CERT_SIGN on success and NULL on failure */
 WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
 {
-    int keyType = 0;
     WOLFCLU_CERT_SIGN* ret = NULL;
     WOLFSSL_CONF* conf = NULL;
     WOLFSSL_X509* ca = NULL;
@@ -1808,11 +1806,7 @@ WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
     }
 #endif /* HAVE_CRL */
 
-    if (caKey != NULL) {
-        keyType = wolfCLU_GetTypeFromPKEY(caKey);
-    }
-
-    wolfCLU_CertSignSetCA(ret, ca, caKey, keyType);
+    wolfCLU_CertSignSetCA(ret, ca, caKey);
     wolfSSL_X509_free(ca);
     wolfSSL_EVP_PKEY_free(caKey);
 

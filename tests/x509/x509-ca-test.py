@@ -7,7 +7,8 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import WOLFSSL_BIN, CERTS_DIR, run_wolfssl, test_main
+from wolfclu_test import (WOLFSSL_BIN, CERTS_DIR, has_mldsa, run_wolfssl,
+                          test_main)
 
 # Use absolute forward-slash paths so wolfSSL recognizes them as absolute.
 # Temporary artefacts go under the build directory (CWD under automake),
@@ -440,6 +441,17 @@ class TestCAKeyMismatch(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("LeakSanitizer", r.stderr)
 
+    def test_no_ca_key(self):
+        """No -keyfile and no config: fail without writing a cert."""
+        out_name = "test_ca_nokey.pem"
+        out = _tmp(out_name)
+        self.addCleanup(lambda: _cleanup(out))
+        r = run_wolfssl("ca", "-in", self.csr, "-out", out_name,
+                        "-cert", os.path.join(CERTS_DIR, "ca-cert.pem"))
+        self.assertGreater(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(out), "output written on failure")
+        self.assertNotIn("LeakSanitizer", r.stderr)
+
 
 
 class TestCAUniqueSubjectAndSerial(unittest.TestCase):
@@ -749,19 +761,21 @@ class TestCAMlDsa(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out",
-                        "mldsa-ca-probe", "-output", "keypair",
-                        "-outform", "pem")
-        _cleanup("mldsa-ca-probe.priv", "mldsa-ca-probe.pub")
-        if r.returncode != 0 or "not enabled" in (r.stdout + r.stderr):
+        config_log = os.path.join(".", "config.log")
+        if os.path.isfile(config_log):
+            with open(config_log, "r") as f:
+                if "disable-filesystem" in f.read():
+                    raise unittest.SkipTest("filesystem support disabled")
+
+        # the keys are converted with pkcs8
+        r = run_wolfssl("pkcs8", "-in",
+                        os.path.join(CERTS_DIR, "server-keyEnc.pem"),
+                        "-passin", "pass:yassl123")
+        if "Recompile wolfSSL with PKCS8 support" in (r.stdout + r.stderr):
+            raise unittest.SkipTest("PKCS8 support not compiled in")
+
+        if not has_mldsa():
             raise unittest.SkipTest("ML-DSA support not compiled in")
-
-    def setUp(self):
-        _cleanup(_tmp("index.txt"))
-        _touch(_tmp("index.txt"))
-
-    def tearDown(self):
-        _cleanup(_tmp("index.txt"))
 
     def _clean(self, *files):
         for f in files:
@@ -769,7 +783,7 @@ class TestCAMlDsa(unittest.TestCase):
 
     def _make_ca_and_csr(self):
         """ML-DSA-87 self-signed CA and an ML-DSA-44 request.
-        Returns (ca_key, ca_cert, csr)."""
+        Returns (ca_key, ca_cert, csr, leaf_key)."""
         ca_key = _tmp("tmp_mldsa_ca-key.pem")
         leaf_key = _tmp("tmp_mldsa_leaf-key.pem")
         ca_cert = _tmp("tmp_mldsa_ca.pem")
@@ -793,11 +807,11 @@ class TestCAMlDsa(unittest.TestCase):
                         "-subj", "O=Example/CN=leaf", "-out", csr)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-        return ca_key, ca_cert, csr
+        return ca_key, ca_cert, csr, leaf_key
 
     def test_mldsa_ca_signs_request(self):
         """ML-DSA CA signs an ML-DSA request into a verifiable cert."""
-        ca_key, ca_cert, csr = self._make_ca_and_csr()
+        ca_key, ca_cert, csr, _ = self._make_ca_and_csr()
         leaf_name = "tmp_mldsa_leaf.pem"
         leaf = _tmp(leaf_name)
         self._clean(leaf)
@@ -813,6 +827,31 @@ class TestCAMlDsa(unittest.TestCase):
 
         r = run_wolfssl("verify", "-CAfile", ca_cert, leaf)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_mldsa_ca_key_mismatch(self):
+        """An ML-DSA key that is not the CA cert's is rejected, not used
+        to sign a cert that fails verification."""
+        _, ca_cert, csr, _ = self._make_ca_and_csr()
+        other_der = _tmp("tmp_mldsa_other-key.der")
+        other_key = _tmp("tmp_mldsa_other-key.pem")
+        out_name = "tmp_mldsa_mismatch.pem"
+        out = _tmp(out_name)
+        self._clean(other_der, other_key, out)
+
+        with open(os.path.join(CERTS_DIR, "mldsa",
+                               "mldsa87_seed-only.der"), "rb") as f:
+            der = f.read()
+        with open(other_der, "wb") as f:
+            f.write(der[:-1] + bytes([der[-1] ^ 0x01]))
+        r = run_wolfssl("pkcs8", "-in", other_der, "-inform", "der",
+                        "-outform", "pem", "-out", other_key)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("ca", "-in", csr, "-keyfile", other_key,
+                        "-cert", ca_cert, "-days", "30", "-out", out_name)
+        self.assertGreater(r.returncode, 0, r.stderr)
+        self.assertNotIn("Sanitizer", r.stderr)
+        self.assertFalse(os.path.exists(out), "output written on failure")
 
 
 
@@ -847,6 +886,7 @@ class TestCAConfigLoadFailure(unittest.TestCase):
                         "-cert", os.path.join(CERTS_DIR, "ca-cert.pem"))
         # a signal gives a negative returncode
         self.assertGreater(r.returncode, 0, r.stderr)
+        self.assertNotIn("Sanitizer", r.stderr)
         self.assertFalse(os.path.exists(out), "output written on failure")
 
     def test_missing_ca_section(self):
