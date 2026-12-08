@@ -816,6 +816,85 @@ class TestCAMlDsa(unittest.TestCase):
 
 
 
+class TestCAConfigLoadFailure(unittest.TestCase):
+    """ca -config that fails to load must fail cleanly, not crash."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.csr = _tmp("ca_nocertsdir.csr")
+        r = run_wolfssl("req", "-key",
+                        os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj",
+                        "/O=wolfSSL/C=US/ST=MT/L=Bozeman/CN=wolfSSL/OU=org-unit",
+                        "-out", cls.csr)
+        assert r.returncode == 0, "CSR creation failed: " + r.stderr
+
+    @classmethod
+    def tearDownClass(cls):
+        _cleanup(cls.csr)
+
+    def _run(self, conf_text):
+        conf = _tmp("ca_nocertsdir.conf")
+        out_name = "test_ca_nocertsdir.pem"
+        out = _tmp(out_name)
+        self.addCleanup(lambda: _cleanup(conf, out))
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(conf_text)
+
+        r = run_wolfssl("ca", "-config", conf,
+                        "-in", self.csr, "-out", out_name,
+                        "-keyfile", os.path.join(CERTS_DIR, "ca-key.pem"),
+                        "-cert", os.path.join(CERTS_DIR, "ca-cert.pem"))
+        # a signal gives a negative returncode
+        self.assertGreater(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(out), "output written on failure")
+
+    def test_missing_ca_section(self):
+        self._run("[ ca ]\ndefault_ca = CA_default\n")
+
+    def test_missing_new_certs_dir(self):
+        self._run(f"""\
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+database = {_R}/index.txt
+serial   = {_R}/serial-file-test
+default_days = 365
+""")
+
+    def _run_with(self, line):
+        """new_certs_dir is set, so loading reaches 'line'."""
+        self._run(f"""\
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+new_certs_dir = {_R}
+{line}
+""")
+
+    def test_database_unopenable(self):
+        self._run_with(f"database = {_R}/no-such-dir/index.txt")
+
+    def test_certificate_missing(self):
+        self._run_with(f"certificate = {_R}/no-such-ca-cert.pem")
+
+    def test_serial_missing(self):
+        self._run_with(f"serial = {_R}/no-such-serial")
+
+    def test_private_key_missing(self):
+        self._run_with(f"private_key = {_R}/no-such-ca-key.pem")
+
+    def test_private_key_unparsable(self):
+        junk = _tmp("ca_junk-key.pem")
+        self.addCleanup(lambda: _cleanup(junk))
+        with open(junk, "w", encoding="utf-8") as f:
+            f.write("not a private key\n")
+        self._run_with(f"private_key = {junk}")
+
+
+
 class TestCAOutdirPath(unittest.TestCase):
     """Test path concatenation for -out with new_certs_dir."""
 

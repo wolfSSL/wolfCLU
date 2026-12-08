@@ -1770,6 +1770,12 @@ WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
             else {
                 caKey = wolfSSL_PEM_read_bio_PrivateKey(in, NULL, NULL, NULL);
                 wolfSSL_BIO_free(in);
+                if (caKey == NULL) {
+                    wolfCLU_LogError("Unable to read private key file %s",
+                            tmp);
+                    (void)wolfCLU_CertSignFree(ret);
+                    ret = NULL;
+                }
             }
         }
     }
@@ -1810,10 +1816,6 @@ WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
     wolfSSL_X509_free(ca);
     wolfSSL_EVP_PKEY_free(caKey);
 
-    /* in fail case free up memory */
-    if (ret == NULL) {
-        wolfSSL_NCONF_free(conf);
-    }
     return ret;
 }
 
