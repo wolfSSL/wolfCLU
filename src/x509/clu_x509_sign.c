@@ -123,9 +123,7 @@ int wolfCLU_CertSignFree(WOLFCLU_CERT_SIGN* csign)
         }
         wolfSSL_BIO_free(csign->randFile);
         wolfSSL_X509_free(csign->ca);
-        if (csign->keyType == RSAk || csign->keyType == ECDSAk) {
-            wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
-        }
+        wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
         XFREE(csign, HEAP_HINT, DYNAMIC_TYPE_CERT);
     }
     return ret;
@@ -199,19 +197,13 @@ void wolfCLU_CertSignSetCA(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* ca,
         }
 
         if (key != NULL) {
-            switch (keyType) {
-                case RSAk:
-                case ECDSAk:
-                    if (wolfSSL_EVP_PKEY_up_ref((WOLFSSL_EVP_PKEY*)key)
-                            == WOLFSSL_SUCCESS) {
-                        wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
-                        csign->caKey.pkey = (WOLFSSL_EVP_PKEY*)key;
-                    }
-                    break;
-
-                default:
-                    WOLFCLU_LOG(WOLFCLU_E0,
-                            "keytype needs added to wolfCLU_CertSignSetCA");
+            if (wolfSSL_EVP_PKEY_up_ref((WOLFSSL_EVP_PKEY*)key)
+                    == WOLFSSL_SUCCESS) {
+                wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
+                csign->caKey.pkey = (WOLFSSL_EVP_PKEY*)key;
+            }
+            else {
+                wolfCLU_LogError("Unable to take reference to CA key");
             }
             csign->keyType = keyType;
         }
@@ -1385,8 +1377,7 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
     }
 
     /* sign the certificate */
-    if (ret == WOLFCLU_SUCCESS &&
-            (csign->keyType == RSAk || csign->keyType == ECDSAk)) {
+    if (ret == WOLFCLU_SUCCESS) {
         if (wolfSSL_X509_check_private_key(csign->ca, csign->caKey.pkey) !=
                 WOLFSSL_SUCCESS) {
             wolfCLU_LogError("Private key does not match with CA");
@@ -1398,9 +1389,7 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
             wolfCLU_LogError("Error signing certificate");
             ret = WOLFCLU_FATAL_ERROR;
         }
-    } /* @TODO else case here could get the tbs buffer or just the der of the
-       * x509 struct and use a different method for signing and creating the
-       * certificate */
+    }
 
     /* check if unique subject name is required */
     if (ret == WOLFCLU_SUCCESS && csign->unique == 1) {
