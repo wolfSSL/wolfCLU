@@ -29,7 +29,7 @@ WOLFCLU_CERT_SIGN* wolfCLU_CertSignNew(void);
 int wolfCLU_CertSignFree(WOLFCLU_CERT_SIGN* csign);
 void wolfCLU_CertSignSetSerial(WOLFCLU_CERT_SIGN* csign, WOLFSSL_BIO* s);
 void wolfCLU_CertSignSetCA(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* ca,
-        void* key, int keyType);
+        WOLFSSL_EVP_PKEY* key);
 int wolfCLU_GenChimeraCertSign(WOLFSSL_BIO *bioCaKey, WOLFSSL_BIO *bioAltCaKey,
         WOLFSSL_BIO *bioAltSubjPubKey, WOLFSSL_BIO *bioSubjKey, WOLFSSL_X509 *caCert,
         const char *subject, const char *outFileName, int outForm);

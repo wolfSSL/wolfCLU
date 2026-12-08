@@ -2,8 +2,10 @@
 
 import os
 import platform
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import socket
 
@@ -92,6 +94,19 @@ def is_fips():
     """True when linked against a FIPS wolfSSL build (per `wolfssl -v`)."""
     r = run_wolfssl("-v")
     return "FIPS" in (r.stdout + r.stderr)
+
+
+def has_mldsa():
+    """True when ML-DSA is compiled into the linked wolfSSL build."""
+    # private dir so parallel test runs do not share probe files
+    tmp = tempfile.mkdtemp()
+    try:
+        r = run_wolfssl("genkey", "ml-dsa", "-level", "2",
+                        "-out", os.path.join(tmp, "probe"),
+                        "-output", "keypair", "-outform", "pem")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return r.returncode == 0 and "not enabled" not in (r.stdout + r.stderr)
 
 
 # wolfSSL's NOT_COMPILED_IN.  wolfCLU returns it whenever an algorithm is

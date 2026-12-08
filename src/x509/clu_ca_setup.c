@@ -290,8 +290,7 @@ int wolfCLU_CASetup(int argc, char** argv)
     if (ret == WOLFCLU_SUCCESS && (pkey != NULL || ca != NULL ||
             altKey != NULL || altKeyPub != NULL)) {
         if (selfSigned) {
-            wolfCLU_CertSignSetCA(signer, x509, pkey,
-                    wolfCLU_GetTypeFromPKEY(pkey));
+            wolfCLU_CertSignSetCA(signer, x509, pkey);
         }
         else if (altSign) {
             char* subjName = wolfSSL_X509_NAME_oneline(
@@ -306,8 +305,7 @@ int wolfCLU_CASetup(int argc, char** argv)
             }
         }
         else {
-            wolfCLU_CertSignSetCA(signer, ca, pkey,
-                    wolfCLU_GetTypeFromPKEY(pkey));
+            wolfCLU_CertSignSetCA(signer, ca, pkey);
         }
     }
 
