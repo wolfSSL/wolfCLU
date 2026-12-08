@@ -744,6 +744,78 @@ class TestCAChimera(unittest.TestCase):
 
 
 
+class TestCAMlDsa(unittest.TestCase):
+    """ca signing a request with an ML-DSA CA key."""
+
+    @classmethod
+    def setUpClass(cls):
+        r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out",
+                        "mldsa-ca-probe", "-output", "keypair",
+                        "-outform", "pem")
+        _cleanup("mldsa-ca-probe.priv", "mldsa-ca-probe.pub")
+        if r.returncode != 0 or "not enabled" in (r.stdout + r.stderr):
+            raise unittest.SkipTest("ML-DSA support not compiled in")
+
+    def setUp(self):
+        _cleanup(_tmp("index.txt"))
+        _touch(_tmp("index.txt"))
+
+    def tearDown(self):
+        _cleanup(_tmp("index.txt"))
+
+    def _clean(self, *files):
+        for f in files:
+            self.addCleanup(lambda p=f: _cleanup(p))
+
+    def _make_ca_and_csr(self):
+        """ML-DSA-87 self-signed CA and an ML-DSA-44 request.
+        Returns (ca_key, ca_cert, csr)."""
+        ca_key = _tmp("tmp_mldsa_ca-key.pem")
+        leaf_key = _tmp("tmp_mldsa_leaf-key.pem")
+        ca_cert = _tmp("tmp_mldsa_ca.pem")
+        csr = _tmp("tmp_mldsa_leaf.csr")
+        self._clean(ca_key, leaf_key, ca_cert, csr)
+
+        # seed-form keys, so req can derive the public key
+        for n, out in ((87, ca_key), (44, leaf_key)):
+            r = run_wolfssl("pkcs8", "-in",
+                            os.path.join(CERTS_DIR, "mldsa",
+                                         "mldsa%d_seed-only.der" % n),
+                            "-inform", "der", "-outform", "pem", "-out", out)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("req", "-new", "-x509", "-key", ca_key,
+                        "-subj", "O=Example/CN=ca", "-days", "30",
+                        "-out", ca_cert)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("req", "-new", "-key", leaf_key,
+                        "-subj", "O=Example/CN=leaf", "-out", csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        return ca_key, ca_cert, csr
+
+    def test_mldsa_ca_signs_request(self):
+        """ML-DSA CA signs an ML-DSA request into a verifiable cert."""
+        ca_key, ca_cert, csr = self._make_ca_and_csr()
+        leaf_name = "tmp_mldsa_leaf.pem"
+        leaf = _tmp(leaf_name)
+        self._clean(leaf)
+
+        r = run_wolfssl("ca", "-in", csr, "-keyfile", ca_key,
+                        "-cert", ca_cert, "-days", "30", "-out", leaf_name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        # output must parse as a certificate issued by the CA
+        r = run_wolfssl("x509", "-in", leaf, "-issuer", "-noout")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("CN=ca", r.stdout)
+
+        r = run_wolfssl("verify", "-CAfile", ca_cert, leaf)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+
 class TestCAOutdirPath(unittest.TestCase):
     """Test path concatenation for -out with new_certs_dir."""
 
