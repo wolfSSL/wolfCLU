@@ -603,18 +603,6 @@ int wolfCLU_CASetup(int argc, char** argv);
  */
 enum wc_HashType wolfCLU_StringToHashType(char* in);
 
-
-/* keyType for an ML-DSA CA key. One value covers every ML-DSA level, and it is
- * not a wolfCrypt OID sum, so it cannot be mistaken for a key OID. */
-#define WOLFCLU_KEYTYPE_MLDSA (-2)
-
-/**
- * @brief gets the wolfCrypt (i.e RSAk) type from a WOLFSSL_EVP_PKEY.
- *  Returns 0 when key is NULL, -1 for a key type wolfCLU does not map, and
- *  WOLFCLU_KEYTYPE_MLDSA for every ML-DSA level (the level is in the key).
- */
-int wolfCLU_GetTypeFromPKEY(WOLFSSL_EVP_PKEY* key);
-
 #ifndef WOLFCLU_NO_FILESYSTEM
 /**
  * @brief gives a loaded ML-DSA private key its public key. With the

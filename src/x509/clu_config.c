@@ -1041,45 +1041,6 @@ int wolfCLU_readConfig(WOLFSSL_X509* x509, char* config, char* sect, char* ext)
 }
 
 
-int wolfCLU_GetTypeFromPKEY(WOLFSSL_EVP_PKEY* key)
-{
-    int keyType = 0;
-
-    switch (wolfSSL_EVP_PKEY_base_id(key)) {
-        case EVP_PKEY_RSA:
-            keyType = RSAk;
-            break;
-
-        case EVP_PKEY_DSA:
-            keyType = DSAk;
-            break;
-
-        case EVP_PKEY_EC:
-            keyType = ECDSAk;
-            break;
-
-        case EVP_PKEY_DH:
-            keyType = DHk;
-            break;
-
-#ifdef HAVE_DILITHIUM
-        case EVP_PKEY_DILITHIUM:
-            /* one marker for every ML-DSA level: signing takes the level
-             * from the key. */
-            keyType = WOLFCLU_KEYTYPE_MLDSA;
-            break;
-#endif
-    }
-
-    /* 0 means no key was given. A key of a type wolfCLU does not map is -1, so
-     * callers can tell it apart from having no key at all. */
-    if (keyType == 0 && key != NULL) {
-        keyType = -1;
-    }
-    return keyType;
-}
-
-
 int wolfCLU_PKeyAddMlDsaPub(WOLFSSL_EVP_PKEY** pkey)
 {
     int ret = WOLFCLU_SUCCESS;

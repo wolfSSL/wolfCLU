@@ -10,7 +10,8 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import WOLFSSL_BIN, CERTS_DIR, run_wolfssl, test_main
+from wolfclu_test import (WOLFSSL_BIN, CERTS_DIR, has_mldsa, run_wolfssl,
+                          test_main)
 
 # Use absolute forward-slash paths so wolfSSL recognizes them as absolute.
 # Temporary artefacts go under the build directory (CWD under automake),
@@ -747,6 +748,75 @@ class TestCAChimera(unittest.TestCase):
 
 
 
+class TestCAConfigLoadFailure(unittest.TestCase):
+    """ca -config that fails to load must fail cleanly, not crash."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.csr = _tmp("ca_nocertsdir.csr")
+        r = run_wolfssl("req", "-key",
+                        os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj",
+                        "/O=wolfSSL/C=US/ST=MT/L=Bozeman/CN=wolfSSL/OU=org-unit",
+                        "-out", cls.csr)
+        assert r.returncode == 0, "CSR creation failed: " + r.stderr
+
+    @classmethod
+    def tearDownClass(cls):
+        _cleanup(cls.csr)
+
+    def _run(self, conf_text):
+        conf = _tmp("ca_nocertsdir.conf")
+        out_name = "test_ca_nocertsdir.pem"
+        out = _tmp(out_name)
+        self.addCleanup(lambda: _cleanup(conf, out))
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(conf_text)
+
+        r = run_wolfssl("ca", "-config", conf,
+                        "-in", self.csr, "-out", out_name,
+                        "-keyfile", os.path.join(CERTS_DIR, "ca-key.pem"),
+                        "-cert", os.path.join(CERTS_DIR, "ca-cert.pem"))
+        # a signal gives a negative returncode
+        self.assertGreater(r.returncode, 0, r.stderr)
+        self.assertNotIn("Sanitizer", r.stderr)
+        self.assertFalse(os.path.exists(out), "output written on failure")
+
+    def test_missing_ca_section(self):
+        self._run("[ ca ]\ndefault_ca = CA_default\n")
+
+    def test_missing_new_certs_dir(self):
+        self._run(f"""\
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+database = {_R}/index.txt
+serial   = {_R}/serial-file-test
+default_days = 365
+""")
+
+    def _run_with(self, line):
+        """new_certs_dir is set, so loading reaches 'line'."""
+        self._run(f"""\
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+new_certs_dir = {_R}
+{line}
+""")
+
+    def test_database_unopenable(self):
+        self._run_with(f"database = {_R}/no-such-dir/index.txt")
+
+    def test_certificate_missing(self):
+        self._run_with(f"certificate = {_R}/no-such-ca-cert.pem")
+
+    def test_serial_missing(self):
+        self._run_with(f"serial = {_R}/no-such-serial")
+
+
 class TestCAOutdirPath(unittest.TestCase):
     """Test path concatenation for -out with new_certs_dir."""
 
@@ -858,8 +928,7 @@ _DERIVE = {}
 
 def _require_mldsa_x509():
     """Skip unless this wolfSSL can sign X.509 with ML-DSA (5.9.4 on)."""
-    r = run_wolfssl("genkey", "-h")
-    if "ml-dsa" not in (r.stdout + r.stderr):
+    if not has_mldsa():
         raise unittest.SkipTest("ML-DSA support not compiled in")
     r = run_wolfssl("version")
     m = re.search(r"wolfSSL version (\d+)\.(\d+)\.(\d+)", r.stdout + r.stderr)
