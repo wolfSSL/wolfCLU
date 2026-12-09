@@ -8,7 +8,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import CERTS_DIR, run_wolfssl, test_main
+from wolfclu_test import CERTS_DIR, not_compiled_in, run_wolfssl, test_main
 
 ML_DSA_SETS = (44, 65, 87)
 
@@ -112,6 +112,42 @@ class PkeyTest(unittest.TestCase):
             self.assertIn("BEGIN PUBLIC KEY", f.read())
 
 
+_PUBOUT_OK = {}
+
+
+def _require_mldsa_pubout(test):
+    """Skip unless this wolfSSL can export the public key of the fixture.
+
+    Some wolfSSL releases cannot export it (wolfSSL 5.9.4 without derivation
+    fails in wc_MlDsaKey_PublicKeyToDer). When configure found the derive API
+    (WOLFCLU_MLDSA_DERIVE=1), the export must work, so the tests run and any
+    failure fails them. Otherwise the binary is probed once. Only a missing
+    algorithm or the "Error getting pubkey" message skips. That message is
+    wolfCLU's own log for any failed PEM public-key export, so the probe is
+    a best effort on builds without the derive API. Other failures fail
+    the test. The -pubin tests do not need this skip, since they never
+    reach the derive path.
+    """
+    if "ok" not in _PUBOUT_OK:
+        if os.environ.get("WOLFCLU_MLDSA_DERIVE") == "1":
+            _PUBOUT_OK["ok"] = True
+        else:
+            fixture = os.path.join(CERTS_DIR, "mldsa", "mldsa44-key.pem")
+            r = run_wolfssl("pkey", "-in", fixture, "-pubout")
+            out = r.stdout + r.stderr
+            if r.returncode == 0:
+                _PUBOUT_OK["ok"] = True
+            elif (r.returncode & 0xFF) == 255 and (
+                    not_compiled_in(r) or "Error getting pubkey" in out):
+                _PUBOUT_OK["ok"] = False
+            else:
+                test.fail("unexpected error probing ML-DSA pubout "
+                          "(rc=%d): %s" % (r.returncode, out))
+    if not _PUBOUT_OK["ok"]:
+        test.skipTest("this wolfSSL cannot export ML-DSA public keys "
+                      "(pkey -pubout fails on the fixture key)")
+
+
 class PkeyMlDsaTest(unittest.TestCase):
     """ML-DSA PEM<->DER conversion through `wolfssl pkey`."""
 
@@ -147,6 +183,34 @@ class PkeyMlDsaTest(unittest.TestCase):
                         "-output", "keypair", "-outform", outform)
         self.assertEqual(r.returncode, 0, r.stderr)
         return priv, pub
+
+    def test_derive_failure_refused_cleanly(self):
+        """A genkey key whose DER has byte 28 flipped loads, but its public key
+        cannot be derived. pkey -pubout must refuse it with wolfCLU's error exit
+        and write no public key. Only runs where configure found the derive API
+        (WOLFCLU_MLDSA_DERIVE=1), since derivation is what is under test."""
+        if os.environ.get("WOLFCLU_MLDSA_DERIVE") != "1":
+            self.skipTest("needs a build that derives ML-DSA public keys")
+        priv, _ = self._genkey(2, "der")
+        with open(priv, "rb") as f:
+            b = bytearray(f.read())
+        b[28] ^= 0x01
+        bad = "pkey-mldsa-derive-bad.der"
+        out = "pkey-mldsa-derive-bad.out"
+        self._cleanup(bad, out)
+        with open(bad, "wb") as f:
+            f.write(bytes(b))
+
+        r = run_wolfssl("pkey", "-in", bad, "-inform", "der", "-pubout",
+                        "-out", out)
+        self.assertEqual(r.returncode & 0xFF, 255,
+                         "expected wolfCLU's error exit, got %d" % r.returncode)
+        self.assertIn("Unable to derive the ML-DSA public key",
+                      r.stdout + r.stderr)
+        self.assertTrue(not os.path.exists(out) or
+                        os.path.getsize(out) == 0,
+                        "no public key may be written on failure")
+        self._cleanup(out)
 
     def _assert_der(self, path):
         """A DER output must not be PEM text that slipped through."""
@@ -210,6 +274,7 @@ class PkeyMlDsaTest(unittest.TestCase):
 
     def test_pubout_from_private_key(self):
         """ML-DSA -pubout only outputs the public key."""
+        _require_mldsa_pubout(self)
         priv = os.path.join(CERTS_DIR, "mldsa", "mldsa44-key.pem")
         pub = os.path.join(CERTS_DIR, "mldsa", "mldsa44-keyPub.der")
         out = "pkey-mldsa44-pubout.der"
@@ -223,6 +288,7 @@ class PkeyMlDsaTest(unittest.TestCase):
 
     def test_pubout_and_pubin_pem(self):
         """ML-DSA -pubout and -pubin PEM->PEM output the public key."""
+        _require_mldsa_pubout(self)
         priv = os.path.join(CERTS_DIR, "mldsa", "mldsa44-key.pem")
         with open(os.path.join(CERTS_DIR, "mldsa", "mldsa44-keyPub.der"),
                   "rb") as f:
