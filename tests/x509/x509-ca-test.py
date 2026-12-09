@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for wolfssl ca (converted from x509-ca-test.sh)."""
 
+import base64
 import os
 import re
 import shutil
+import subprocess
 import sys
 import unittest
 
@@ -851,28 +853,43 @@ class TestCANoKey(unittest.TestCase):
                          "no certificate may be written on failure")
 
 
-def _fixture_ca_usable(key):
-    """True if this wolfSSL can sign a self-signed CA cert with a private-only
-    ML-DSA key. The fixtures are seed-form, which wolfSSL completes itself, so
-    this holds on builds with or without the derive API."""
-    cert = _tmp("tmp_mldsa_probe_cert.pem")
-    try:
-        r = run_wolfssl("req", "-new", "-x509", "-key", key,
-                        "-subj", "O=wolfCLU-Test/C=US/CN=probe",
-                        "-days", "1", "-out", cert)
-        return r.returncode == 0
-    finally:
-        _cleanup(cert)
+_DERIVE = {}
+
+
+def _require_mldsa_x509():
+    """Skip unless this wolfSSL can sign X.509 with ML-DSA (5.9.4 on)."""
+    r = run_wolfssl("genkey", "-h")
+    if "ml-dsa" not in (r.stdout + r.stderr):
+        raise unittest.SkipTest("ML-DSA support not compiled in")
+    r = run_wolfssl("version")
+    m = re.search(r"wolfSSL version (\d+)\.(\d+)\.(\d+)", r.stdout + r.stderr)
+    if m is None or tuple(int(v) for v in m.groups()) < (5, 9, 4):
+        raise unittest.SkipTest("ML-DSA X.509 signing needs wolfSSL 5.9.4")
 
 
 def _mldsa_can_derive():
-    """True if this build can give an ML-DSA key its public key
-    (wc_MlDsaKey_MakePublicKey, detected by the configure probe)."""
-    config_log = os.path.join(".", "config.log")
-    if not os.path.isfile(config_log):
-        return False
-    with open(config_log, "r") as f:
-        return "-DWOLFCLU_HAVE_MLDSA_DERIVE_PUB" in f.read()
+    """True if this build can give a genkey (private-only) ML-DSA key its
+    public key. A `make check` run gets the answer configure computed, and a
+    build that really lost the feature then fails the tests. Without that
+    (IDE builds, or running the script directly) the binary is asked: pkey
+    -pubout on a genkey key, which req and ca use the same way."""
+    flag = os.environ.get("WOLFCLU_MLDSA_DERIVE")
+    if flag in ("0", "1"):
+        return flag == "1"
+    if "ok" not in _DERIVE:
+        base = _tmp("tmp_mldsa_probe")
+        try:
+            r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out", base,
+                            "-output", "keypair", "-outform", "PEM")
+            ok = r.returncode == 0
+            if ok:
+                r = run_wolfssl("pkey", "-in", base + ".priv", "-pubout",
+                                "-out", base + "_der.pem")
+                ok = r.returncode == 0
+            _DERIVE["ok"] = ok
+        finally:
+            _cleanup(base + ".priv", base + ".pub", base + "_der.pem")
+    return _DERIVE["ok"]
 
 
 class TestCABadPrivateKeyPath(unittest.TestCase):
@@ -896,7 +913,7 @@ class TestCABadPrivateKeyPath(unittest.TestCase):
                         "-out", csr)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-        with open(conf, "w") as f:
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
             f.write("[ ca ]\ndefault_ca = CA_default\n\n"
                     "[ CA_default ]\n"
                     "dir = {d}\n"
@@ -910,7 +927,7 @@ class TestCABadPrivateKeyPath(unittest.TestCase):
                     "policy = policy_any\n\n"
                     "[ policy_any ]\ncommonName = supplied\n".format(
                         d=_R, idx=_tmp("index.txt"),
-                        cert=os.path.join(CERTS_DIR, "ca-cert.pem")))
+                        cert=f"{_CERTS}/ca-cert.pem"))
 
         r = run_wolfssl("ca", "-config", conf, "-in", csr, "-out", out,
                         "-md", "sha256")
@@ -921,35 +938,140 @@ class TestCABadPrivateKeyPath(unittest.TestCase):
         self.assertIn("Unable to open private key file", r.stdout + r.stderr)
         self.assertFalse(os.path.exists(out))
 
+    def test_bad_config_key_replaced_by_keyfile_succeeds(self):
+        """An unreadable config private_key does not stop ca when -keyfile
+        supplies the key, as openssl ca does."""
+        csr = _tmp("tmp_overkey.csr")
+        conf = _tmp("tmp_overkey.conf")
+        bad = _tmp("tmp_overkey_bad.pem")
+        out = _tmp("tmp_overkey_cert.pem")
+        _cleanup(_tmp("index.txt"))
+        _touch(_tmp("index.txt"))
+        self.addCleanup(_cleanup, _tmp("index.txt"), csr, conf, bad, out)
+
+        r = run_wolfssl("req", "-new",
+                        "-key", os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj", "O=wolfCLU-Test/C=US/CN=overkey",
+                        "-out", csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(bad, "w") as f:
+            f.write("not a private key\n")
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(CA_CONF.replace(
+                f"private_key = {_CERTS}/ca-key.pem",
+                f"private_key = {bad}"))
+
+        r = run_wolfssl("ca", "-config", conf, "-keyfile",
+                        os.path.join(CERTS_DIR, "ca-key.pem"),
+                        "-in", csr, "-out", out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(os.path.exists(out))
+
+    def test_unreadable_private_key_fails_cleanly(self):
+        """A private_key file that is not a key must fail the config load."""
+        csr = _tmp("tmp_garbkey.csr")
+        conf = _tmp("tmp_garbkey.conf")
+        bad = _tmp("tmp_garbkey.pem")
+        out = _tmp("tmp_garbkey_cert.pem")
+        _cleanup(_tmp("index.txt"))
+        _touch(_tmp("index.txt"))
+        self.addCleanup(_cleanup, _tmp("index.txt"), csr, conf, bad, out)
+
+        r = run_wolfssl("req", "-new",
+                        "-key", os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj", "O=wolfCLU-Test/C=US/CN=garbkey",
+                        "-out", csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(bad, "w") as f:
+            f.write("not a private key\n")
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(CA_CONF.replace(
+                f"private_key = {_CERTS}/ca-key.pem",
+                f"private_key = {bad}"))
+
+        r = run_wolfssl("ca", "-config", conf, "-in", csr, "-out", out)
+        self.assertEqual(r.returncode & 0xFF, 255,
+                         "expected wolfCLU's error exit, got %d" % r.returncode)
+        self.assertIn("Unable to read private key file", r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(out))
+
+
+class TestCAUnsupportedKey(unittest.TestCase):
+    """A CA key wolfCLU does not map to a CA key type must fail, not sign.
+
+    An ed25519 key loads as an EVP_PKEY but is not an RSA, ECDSA or ML-DSA
+    key, so signing must refuse it with a clear error and write no cert.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        if shutil.which("openssl") is None:
+            raise unittest.SkipTest("needs openssl to make an ed25519 key")
+        cls.ed_key = _tmp("tmp_unsupported_ed25519.pem")
+        cls.addClassCleanup(_cleanup, cls.ed_key)
+        r = subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519",
+                            "-out", cls.ed_key], capture_output=True,
+                           text=True)
+        if r.returncode != 0:
+            raise unittest.SkipTest("openssl cannot make an ed25519 key")
+
+    def setUp(self):
+        self.csr = _tmp("tmp_unsupported.csr")
+        self.out = _tmp("tmp_unsupported_cert.pem")
+        self.conf = _tmp("tmp_unsupported.conf")
+        _cleanup(_tmp("index.txt"))
+        _touch(_tmp("index.txt"))
+        self.addCleanup(_cleanup, self.csr, self.out, self.conf,
+                        _tmp("index.txt"))
+        r = run_wolfssl("req", "-new",
+                        "-key", os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj", "O=wolfCLU-Test/C=US/CN=unsupported",
+                        "-out", self.csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def _assert_refused(self, r):
+        if "Error reading key from file" in r.stdout + r.stderr:
+            # wolfSSL without Ed25519 cannot load the key, so the path under
+            # test is never reached on this build
+            self.skipTest("this wolfSSL cannot load an ed25519 key")
+        self.assertEqual(r.returncode & 0xFF, 255,
+                         "expected wolfCLU's error exit, got %d" % r.returncode)
+        self.assertIn("Unsupported key type for CA signing",
+                      r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(self.out),
+                         "no certificate may be written on failure")
+
+    def test_unsupported_keyfile_fails(self):
+        """ca -keyfile with an ed25519 key is refused."""
+        r = run_wolfssl("ca", "-in", self.csr, "-keyfile", self.ed_key,
+                        "-cert", os.path.join(CERTS_DIR, "ca-cert.pem"),
+                        "-out", self.out, "-days", "30")
+        self._assert_refused(r)
+
+    def test_unsupported_keyfile_over_config_key_fails(self):
+        """An ed25519 -keyfile replaces the config's RSA private_key and is
+        refused, and the stored RSA key is released on the way."""
+        with open(self.conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(CA_CONF)
+        r = run_wolfssl("ca", "-config", self.conf, "-keyfile", self.ed_key,
+                        "-in", self.csr, "-out", self.out)
+        self._assert_refused(r)
+
 
 class TestCAMlDsa(unittest.TestCase):
     """ca signing with an ML-DSA CA key.
 
-    The CA keys are checked-in seed-form fixtures. Tests that sign with them
-    run only where a probe shows this wolfSSL can use them.
+    The CA keys are checked-in seed-form fixtures. wolfSSL completes them
+    itself, so these run on every build that can sign X.509 with ML-DSA.
     """
 
-    CA_KEY = os.path.join(CERTS_DIR, "mldsa", "mldsa44-key.pem")
+    CA_KEY = f"{_CERTS}/mldsa/mldsa44-key.pem"
 
     @classmethod
     def setUpClass(cls):
-        r = run_wolfssl("genkey", "-h")
-        if "ml-dsa" not in (r.stdout + r.stderr):
-            raise unittest.SkipTest("ML-DSA support not compiled in")
-        # wolfSSL signs X.509 with ML-DSA from 5.9.4 on
-        r = run_wolfssl("version")
-        m = re.search(r"wolfSSL version (\d+)\.(\d+)\.(\d+)",
-                      r.stdout + r.stderr)
-        if m is None or tuple(int(v) for v in m.groups()) < (5, 9, 4):
-            raise unittest.SkipTest("ML-DSA X.509 signing needs wolfSSL 5.9.4")
-        cls.fixture_ok = _fixture_ca_usable(cls.CA_KEY)
+        _require_mldsa_x509()
 
     def setUp(self):
-        # The genkey test makes its own keys and needs no fixture CA.
-        if self._testMethodName == "test_genkey_mldsa_ca_sign":
-            return
-        if not self.fixture_ok:
-            self.skipTest("wolfSSL cannot sign with the fixture CA key")
         _cleanup(_tmp("index.txt"))
         _touch(_tmp("index.txt"))
         self.ca_cert = _tmp("tmp_mldsa_ca_cert.pem")
@@ -1007,7 +1129,7 @@ class TestCAMlDsa(unittest.TestCase):
         conf = _tmp("tmp_mldsa_ca.conf")
         out = _tmp("tmp_mldsa_conf_cert.pem")
         self.addCleanup(_cleanup, conf, out)
-        with open(conf, "w") as f:
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
             f.write(CA_CONF.replace(
                 f"certificate = {_CERTS}/ca-cert.pem",
                 f"certificate = {self.ca_cert}").replace(
@@ -1021,6 +1143,187 @@ class TestCAMlDsa(unittest.TestCase):
         r = run_wolfssl("verify", "-CAfile", self.ca_cert, out)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_mldsa_ca_default_md_default(self):
+        """default_md = default is valid for ML-DSA: it has no separate
+        digest, so the setting is ignored rather than rejected."""
+        conf = _tmp("tmp_mldsa_mdef.conf")
+        out = _tmp("tmp_mldsa_mdef_cert.pem")
+        self.addCleanup(_cleanup, conf, out)
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(CA_CONF.replace(
+                f"certificate = {_CERTS}/ca-cert.pem",
+                f"certificate = {self.ca_cert}").replace(
+                f"private_key = {_CERTS}/ca-key.pem",
+                f"private_key = {self.CA_KEY}").replace(
+                "default_md = sha256", "default_md = default"))
+
+        r = run_wolfssl("ca", "-config", conf, "-in", self.csr,
+                        "-out", out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = run_wolfssl("verify", "-CAfile", self.ca_cert, out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_mldsa87_ca_sign(self):
+        """A level 5 CA key signs with ML-DSA 87."""
+        key = _tmp("tmp_mldsa87_key.pem")
+        ca_cert = _tmp("tmp_mldsa87_ca_cert.pem")
+        out = _tmp("tmp_mldsa87_server_cert.pem")
+        self.addCleanup(_cleanup, key, ca_cert, out)
+        r = run_wolfssl("pkey", "-inform", "DER", "-in",
+                        os.path.join(CERTS_DIR, "mldsa", "mldsa87_seed-only.der"),
+                        "-out", key)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("req", "-new", "-x509", "-key", key,
+                        "-subj", "O=wolfCLU-Test/C=US/CN=MLDSA87-Test-CA",
+                        "-days", "30", "-out", ca_cert)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("ca", "-in", self.csr, "-keyfile", key,
+                        "-cert", ca_cert, "-out", out, "-days", "30")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("x509", "-in", out, "-text", "-noout")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Signature Algorithm: ML-DSA 87", r.stdout)
+
+        r = run_wolfssl("verify", "-CAfile", ca_cert, out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+def _splice_public_key(priv_pem, pub_pem, out_pem):
+    """Write priv_pem's PKCS#8 with pub_pem's public key embedded in it.
+
+    The result is a valid OneAsymmetricKey whose [1] publicKey belongs to a
+    different key from the private key, so it is a mismatched key. Only the
+    DER is changed; the private key is taken as-is.
+    """
+    def pem_der(path):
+        with open(path) as f:
+            lines = f.read().split("\n")
+        return base64.b64decode("".join(
+            l for l in lines if l and not l.startswith("-----")))
+
+    def read_tlv(b, o):
+        length, hdr = b[o + 1], 2
+        if length & 0x80:
+            n = length & 0x7f
+            length = int.from_bytes(b[o + 2:o + 2 + n], "big")
+            hdr = 2 + n
+        return b[o], length, o + hdr
+
+    def der_len(n):
+        if n < 0x80:
+            return bytes([n])
+        s = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        return bytes([0x80 | len(s)]) + s
+
+    priv = pem_der(priv_pem)
+    spki = pem_der(pub_pem)
+    _, _, o = read_tlv(spki, 0)              # SubjectPublicKeyInfo
+    _, l, o = read_tlv(spki, o)              # AlgorithmIdentifier
+    _, l, bs = read_tlv(spki, o + l)         # BIT STRING
+    pub = spki[bs + 1:bs + l]                # skip the unused-bits byte
+
+    _, l, body = read_tlv(priv, 0)           # OneAsymmetricKey
+    body = priv[body:body + l] + b"\x81" + der_len(len(pub) + 1) + b"\x00" + pub
+    der = b"\x30" + der_len(len(body)) + body
+    b64 = base64.b64encode(der).decode()
+    with open(out_pem, "w") as f:
+        f.write("-----BEGIN PRIVATE KEY-----\n")
+        for i in range(0, len(b64), 64):
+            f.write(b64[i:i + 64] + "\n")
+        f.write("-----END PRIVATE KEY-----\n")
+
+
+class TestCAMlDsaMismatchedPublicKey(unittest.TestCase):
+    """An ML-DSA key whose embedded public key is for a different key.
+
+    wolfSSL refuses PKCS#8 files that carry an embedded ML-DSA public key,
+    so each command must fail on the file: non-zero exit, a wolfCLU error
+    exit rather than a crash, and no output written.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        _require_mldsa_x509()
+
+    def setUp(self):
+        base_a = _tmp("tmp_mismatch_a")
+        base_b = _tmp("tmp_mismatch_b")
+        self.mismatch = _tmp("tmp_mismatch.priv")
+        self.csr = _tmp("tmp_mismatch.csr")
+        self.conf = _tmp("tmp_mismatch.conf")
+        self.out = _tmp("tmp_mismatch_out.pem")
+        self.pub = _tmp("tmp_mismatch_out.der")
+        self.addCleanup(_cleanup, base_a + ".priv", base_a + ".pub",
+                        base_b + ".priv", base_b + ".pub", self.mismatch,
+                        self.csr, self.conf, self.out, self.pub)
+        for base in (base_a, base_b):
+            r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out", base,
+                            "-output", "keypair", "-outform", "PEM")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        _splice_public_key(base_a + ".priv", base_b + ".pub", self.mismatch)
+
+        r = run_wolfssl("req", "-new",
+                        "-key", os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj", "O=wolfCLU-Test/C=US/CN=mismatch",
+                        "-out", self.csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        _cleanup(_tmp("index.txt"))
+        _touch(_tmp("index.txt"))
+        self.addCleanup(_cleanup, _tmp("index.txt"))
+
+    def _assert_clean_refusal(self, r, out):
+        self.assertEqual(r.returncode & 0xFF, 255,
+                         "expected wolfCLU's error exit, got %d" % r.returncode)
+        self.assertFalse(os.path.exists(out), "no output on failure")
+
+    def test_req_refuses(self):
+        r = run_wolfssl("req", "-new", "-key", self.mismatch,
+                        "-subj", "O=wolfCLU-Test/C=US/CN=mismatch",
+                        "-out", self.out)
+        self._assert_clean_refusal(r, self.out)
+
+    def test_ca_keyfile_refuses(self):
+        r = run_wolfssl("ca", "-in", self.csr, "-keyfile", self.mismatch,
+                        "-cert", os.path.join(CERTS_DIR, "ca-cert.pem"),
+                        "-out", self.out, "-days", "30")
+        self._assert_clean_refusal(r, self.out)
+
+    def test_ca_config_key_refuses(self):
+        with open(self.conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(CA_CONF.replace(
+                f"private_key = {_CERTS}/ca-key.pem",
+                f"private_key = {self.mismatch}"))
+        r = run_wolfssl("ca", "-config", self.conf, "-in", self.csr,
+                        "-out", self.out)
+        self._assert_clean_refusal(r, self.out)
+
+    def test_pkey_pubout_refuses(self):
+        """pkey opens -out before it reads the key, so a refused key leaves an
+        empty file behind on main too. The check is that no key was written."""
+        r = run_wolfssl("pkey", "-in", self.mismatch, "-pubout",
+                        "-out", self.pub)
+        self.assertEqual(r.returncode & 0xFF, 255,
+                         "expected wolfCLU's error exit, got %d" % r.returncode)
+        self.assertTrue(not os.path.exists(self.pub) or
+                        os.path.getsize(self.pub) == 0,
+                        "no public key may be written on failure")
+
+
+class TestCAMlDsaGenkey(unittest.TestCase):
+    """genkey writes ML-DSA private keys without their public key.
+
+    Whether this build can use them depends on the derive API. Where it
+    can, req, ca and pkey -pubout must work; where it cannot, req must
+    refuse the key and write nothing.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        _require_mldsa_x509()
+
     def _genkey(self, base, level):
         self.addCleanup(_cleanup, base + ".priv", base + ".pub")
         r = run_wolfssl("genkey", "ml-dsa", "-level", level, "-out", base,
@@ -1029,8 +1332,8 @@ class TestCAMlDsa(unittest.TestCase):
         return base + ".priv"
 
     def test_genkey_mldsa_ca_sign(self):
-        """genkey keys can make and use an ML-DSA CA when the public key
-        can be derived; otherwise req refuses them and writes nothing."""
+        """genkey keys make and use an ML-DSA CA when the public key can be
+        derived; otherwise req refuses them and writes nothing."""
         ca_key = self._genkey(_tmp("tmp_mldsa_gen_ca"), "5")
         srv_key = self._genkey(_tmp("tmp_mldsa_gen_srv"), "2")
         ca_cert = _tmp("tmp_mldsa_gen_ca_cert.pem")
@@ -1067,30 +1370,74 @@ class TestCAMlDsa(unittest.TestCase):
         r = run_wolfssl("verify", "-CAfile", ca_cert, out)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_mldsa87_ca_sign(self):
-        """A level 5 CA key signs with ML-DSA 87."""
-        key = _tmp("tmp_mldsa87_key.pem")
-        ca_cert = _tmp("tmp_mldsa87_ca_cert.pem")
-        out = _tmp("tmp_mldsa87_server_cert.pem")
-        self.addCleanup(_cleanup, key, ca_cert, out)
-        r = run_wolfssl("pkey", "-inform", "DER", "-in",
-                        os.path.join(CERTS_DIR, "mldsa", "mldsa87_seed-only.der"),
-                        "-out", key)
-        self.assertEqual(r.returncode, 0, r.stderr)
+    def test_genkey_pubout_matches_pub(self):
+        """pkey -pubout on a genkey key gives the same DER as its .pub file."""
+        if not _mldsa_can_derive():
+            self.skipTest("this build cannot derive ML-DSA public keys")
+        base = _tmp("tmp_mldsa_pub")
+        priv = self._genkey(base, "2")
+        derived = base + "_derived.der"
+        ref = base + "_ref.der"
+        self.addCleanup(_cleanup, derived, ref)
 
-        r = run_wolfssl("req", "-new", "-x509", "-key", key,
-                        "-subj", "O=wolfCLU-Test/C=US/CN=MLDSA87-Test-CA",
+        r = run_wolfssl("pkey", "-in", priv, "-pubout",
+                        "-outform", "der", "-out", derived)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = run_wolfssl("pkey", "-in", base + ".pub", "-pubin", "-pubout",
+                        "-outform", "der", "-out", ref)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(derived, "rb") as f, open(ref, "rb") as g:
+            self.assertEqual(f.read(), g.read())
+
+    def test_genkey_key_signkey_self_signed(self):
+        """x509 -req -signkey with a genkey key signs a self-signed cert."""
+        if not _mldsa_can_derive():
+            self.skipTest("this build cannot derive ML-DSA public keys")
+        key = self._genkey(_tmp("tmp_mldsa_sk"), "2")
+        csr = _tmp("tmp_mldsa_sk.csr")
+        out = _tmp("tmp_mldsa_sk_cert.pem")
+        self.addCleanup(_cleanup, csr, out)
+
+        r = run_wolfssl("req", "-new", "-key", key,
+                        "-subj", "O=wolfCLU-Test/C=US/CN=mldsa-signkey",
+                        "-out", csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = run_wolfssl("x509", "-req", "-in", csr, "-signkey", key,
+                        "-days", "1", "-out", out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(os.path.exists(out))
+
+    def test_genkey_key_as_config_private_key(self):
+        """A genkey key named by private_key in a ca config signs."""
+        if not _mldsa_can_derive():
+            self.skipTest("this build cannot derive ML-DSA public keys")
+        ca_key = self._genkey(_tmp("tmp_mldsa_cfg_ca"), "5")
+        ca_cert = _tmp("tmp_mldsa_cfg_ca_cert.pem")
+        csr = _tmp("tmp_mldsa_cfg_srv.csr")
+        conf = _tmp("tmp_mldsa_cfg.conf")
+        out = _tmp("tmp_mldsa_cfg_cert.pem")
+        self.addCleanup(_cleanup, ca_cert, csr, conf, out, _tmp("index.txt"))
+        _cleanup(_tmp("index.txt"))
+        _touch(_tmp("index.txt"))
+
+        r = run_wolfssl("req", "-new", "-x509", "-key", ca_key,
+                        "-subj", "O=wolfCLU-Test/C=US/CN=MLDSA-Cfg-CA",
                         "-days", "30", "-out", ca_cert)
         self.assertEqual(r.returncode, 0, r.stderr)
-
-        r = run_wolfssl("ca", "-in", self.csr, "-keyfile", key,
-                        "-cert", ca_cert, "-out", out, "-days", "30")
+        r = run_wolfssl("req", "-new",
+                        "-key", os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj", "O=wolfCLU-Test/C=US/CN=mldsa-cfg-server",
+                        "-out", csr)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-        r = run_wolfssl("x509", "-in", out, "-text", "-noout")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("Signature Algorithm: ML-DSA 87", r.stdout)
-
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(CA_CONF.replace(
+                f"certificate = {_CERTS}/ca-cert.pem",
+                f"certificate = {ca_cert}").replace(
+                f"private_key = {_CERTS}/ca-key.pem",
+                f"private_key = {ca_key}"))
+        r = run_wolfssl("ca", "-config", conf, "-in", csr, "-out", out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = run_wolfssl("verify", "-CAfile", ca_cert, out)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
