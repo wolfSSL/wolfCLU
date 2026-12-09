@@ -8,7 +8,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import CERTS_DIR, run_wolfssl, test_main
+from wolfclu_test import CERTS_DIR, has_mldsa, run_wolfssl, test_main
 
 ML_DSA_SETS = (44, 65, 87)
 
@@ -123,12 +123,7 @@ class PkeyMlDsaTest(unittest.TestCase):
                 if "disable-filesystem" in f.read():
                     raise unittest.SkipTest("filesystem support disabled")
 
-        r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out",
-                        "mldsa-probe", "-output", "keypair", "-outform", "pem")
-        for path in ("mldsa-probe.priv", "mldsa-probe.pub"):
-            if os.path.exists(path):
-                os.remove(path)
-        if r.returncode != 0 or "not enabled" in (r.stdout + r.stderr):
+        if not has_mldsa():
             raise unittest.SkipTest("ML-DSA support not compiled in")
 
     def _cleanup(self, *files):

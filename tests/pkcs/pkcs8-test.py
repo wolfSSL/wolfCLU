@@ -8,7 +8,8 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import WOLFSSL_BIN, CERTS_DIR, is_fips, run_wolfssl, test_main
+from wolfclu_test import (WOLFSSL_BIN, CERTS_DIR, has_mldsa, is_fips,
+                          run_wolfssl, test_main)
 
 ML_DSA_SETS = (44, 65, 87)
 
@@ -134,12 +135,7 @@ class Pkcs8MlDsaTest(unittest.TestCase):
         if "Recompile wolfSSL with PKCS8 support" in (r.stdout + r.stderr):
             raise unittest.SkipTest("PKCS8 support not compiled in")
 
-        r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out",
-                        "mldsa8-probe", "-output", "keypair", "-outform", "pem")
-        for path in ("mldsa8-probe.priv", "mldsa8-probe.pub"):
-            if os.path.exists(path):
-                os.remove(path)
-        if r.returncode != 0 or "not enabled" in (r.stdout + r.stderr):
+        if not has_mldsa():
             raise unittest.SkipTest("ML-DSA support not compiled in")
 
     def _cleanup(self, *files):
