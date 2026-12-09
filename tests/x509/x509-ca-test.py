@@ -875,6 +875,53 @@ def _mldsa_can_derive():
         return "-DWOLFCLU_HAVE_MLDSA_DERIVE_PUB" in f.read()
 
 
+class TestCABadPrivateKeyPath(unittest.TestCase):
+    """A CA config whose private_key cannot be opened must fail cleanly.
+
+    The failure path used to free the config twice, which crashed the
+    process; the exit status is checked so a crash shows up as a failure.
+    """
+
+    def test_missing_private_key_file_fails_cleanly(self):
+        csr = _tmp("tmp_badkey.csr")
+        conf = _tmp("tmp_badkey.conf")
+        out = _tmp("tmp_badkey_cert.pem")
+        _cleanup(_tmp("index.txt"))
+        _touch(_tmp("index.txt"))
+        self.addCleanup(_cleanup, _tmp("index.txt"), csr, conf, out)
+
+        r = run_wolfssl("req", "-new",
+                        "-key", os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj", "O=wolfCLU-Test/C=US/CN=badkey",
+                        "-out", csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        with open(conf, "w") as f:
+            f.write("[ ca ]\ndefault_ca = CA_default\n\n"
+                    "[ CA_default ]\n"
+                    "dir = {d}\n"
+                    "database = {idx}\n"
+                    "new_certs_dir = {d}\n"
+                    "certificate = {cert}\n"
+                    "private_key = {d}/does-not-exist.pem\n"
+                    "rand_serial = yes\n"
+                    "default_days = 30\n"
+                    "default_md = sha256\n"
+                    "policy = policy_any\n\n"
+                    "[ policy_any ]\ncommonName = supplied\n".format(
+                        d=_R, idx=_tmp("index.txt"),
+                        cert=os.path.join(CERTS_DIR, "ca-cert.pem")))
+
+        r = run_wolfssl("ca", "-config", conf, "-in", csr, "-out", out,
+                        "-md", "sha256")
+        # wolfCLU's own error exit is -1, i.e. 255 in the low byte. An ASan
+        # report exits 1 and a crash exits by signal, so either fails here.
+        self.assertEqual(r.returncode & 0xFF, 255,
+                         "expected wolfCLU's error exit, got %d" % r.returncode)
+        self.assertIn("Unable to open private key file", r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(out))
+
+
 class TestCAMlDsa(unittest.TestCase):
     """ca signing with an ML-DSA CA key.
 

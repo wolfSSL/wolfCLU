@@ -1795,15 +1795,16 @@ WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
             wolfCLU_CertSignSetHash(ret, wolfCLU_StringToHashType(defaultMD));
         }
 
-        /* get signing key */
+        /* get signing key. A config key that cannot be used is logged but
+         * does not fail the load: ca -keyfile replaces the config key, as
+         * openssl ca does, and wolfCLU_CertSign refuses to sign when no key
+         * is set at all. */
         tmp = wolfSSL_NCONF_get_string(conf, CAsection, "private_key");
         if (tmp != NULL) {
             WOLFSSL_BIO* in = wolfSSL_BIO_new_file(tmp, "rb");
             if (in == NULL) {
                 wolfCLU_LogError("Unable to open private key file %s",
                         tmp);
-                (void)wolfCLU_CertSignFree(ret);
-                ret = NULL;
             }
             else {
                 caKey = wolfSSL_PEM_read_bio_PrivateKey(in, NULL, NULL, NULL);
@@ -1811,19 +1812,10 @@ WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
                 if (caKey == NULL) {
                     wolfCLU_LogError("Unable to read private key file %s",
                             tmp);
-                    (void)wolfCLU_CertSignFree(ret);
-                    ret = NULL;
                 }
                 else if (wolfCLU_PKeyAddMlDsaPub(&caKey) != WOLFCLU_SUCCESS) {
-                    /* fail the load here, as the other config errors do,
-                     * rather than hand back a signer with no key */
                     wolfSSL_EVP_PKEY_free(caKey);
                     caKey = NULL;
-                    (void)wolfCLU_CertSignFree(ret);
-                    ret = NULL;
-                    /* CertSignFree() freed conf (ret->config); the end of
-                     * this function must not free it again */
-                    conf = NULL;
                 }
             }
         }
@@ -1865,10 +1857,8 @@ WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
     wolfSSL_X509_free(ca);
     wolfSSL_EVP_PKEY_free(caKey);
 
-    /* in fail case free up memory */
-    if (ret == NULL) {
-        wolfSSL_NCONF_free(conf);
-    }
+    /* every failure above has already freed ret with wolfCLU_CertSignFree(),
+     * which also frees the config conf points to, so conf is not freed here */
     return ret;
 }
 
