@@ -1061,8 +1061,121 @@ int wolfCLU_GetTypeFromPKEY(WOLFSSL_EVP_PKEY* key)
         case EVP_PKEY_DH:
             keyType = DHk;
             break;
+
+#ifdef HAVE_DILITHIUM
+        case EVP_PKEY_DILITHIUM:
+            /* one marker for every ML-DSA level: signing takes the level
+             * from the key. */
+            keyType = WOLFCLU_KEYTYPE_MLDSA;
+            break;
+#endif
+    }
+
+    /* 0 means no key was given. A key of a type wolfCLU does not map is -1, so
+     * callers can tell it apart from having no key at all. */
+    if (keyType == 0 && key != NULL) {
+        keyType = -1;
     }
     return keyType;
+}
+
+
+int wolfCLU_PKeyAddMlDsaPub(WOLFSSL_EVP_PKEY** pkey)
+{
+    int ret = WOLFCLU_SUCCESS;
+    /* the wc_MlDsaKey calls need the ML-DSA headers, which HAVE_DILITHIUM
+     * brings in, so the probe alone is not enough */
+#if defined(WOLFCLU_HAVE_MLDSA_DERIVE_PUB) && defined(HAVE_DILITHIUM)
+    wc_MlDsaKey* key = NULL;
+    WOLFSSL_EVP_PKEY* full = NULL;
+    const unsigned char* p;
+    byte*  der = NULL;
+    byte*  out = NULL;
+    int    derSz = 0;
+    int    outSz = WC_MLDSA_87_BOTH_KEY_DER_SIZE;
+    word32 idx = 0;
+
+    if (pkey == NULL || *pkey == NULL ||
+            wolfSSL_EVP_PKEY_base_id(*pkey) != EVP_PKEY_DILITHIUM) {
+        return WOLFCLU_SUCCESS;
+    }
+
+    derSz = wolfSSL_i2d_PrivateKey(*pkey, &der);
+    if (derSz <= 0) {
+        wolfCLU_LogError("Unable to encode the ML-DSA private key");
+        ret = WOLFCLU_FATAL_ERROR;
+    }
+
+    if (ret == WOLFCLU_SUCCESS) {
+        key = (wc_MlDsaKey*)XMALLOC(sizeof(wc_MlDsaKey), HEAP_HINT,
+                DYNAMIC_TYPE_TMP_BUFFER);
+        out = (byte*)XMALLOC(outSz, HEAP_HINT, DYNAMIC_TYPE_TMP_BUFFER);
+        if (key == NULL || out == NULL ||
+                wc_MlDsaKey_Init(key, HEAP_HINT, INVALID_DEVID) != 0) {
+            wolfCLU_LogError("Unable to set up the ML-DSA key");
+            XFREE(key, HEAP_HINT, DYNAMIC_TYPE_TMP_BUFFER);
+            key = NULL;
+            ret = WOLFCLU_FATAL_ERROR;
+        }
+    }
+
+    /* genkey writes the private key without its public key. This round-trips
+     * the key through DER to get a wc_MlDsaKey from the EVP key, then derives
+     * the public key. If the encoding already carried a public key, wolfSSL
+     * checks it against the private key, and a mismatch fails here. */
+    if (ret == WOLFCLU_SUCCESS &&
+            (wc_MlDsaKey_PrivateKeyDecode(key, der, (word32)derSz, &idx) != 0 ||
+             wc_MlDsaKey_MakePublicKey(key) != 0)) {
+        wolfCLU_LogError("Unable to derive the ML-DSA public key");
+        ret = WOLFCLU_FATAL_ERROR;
+    }
+
+    if (ret == WOLFCLU_SUCCESS) {
+        outSz = wc_MlDsaKey_KeyToDer(key, out, (word32)outSz);
+        if (outSz <= 0) {
+            wolfCLU_LogError("Unable to encode the ML-DSA key with its "
+                    "public key");
+            ret = WOLFCLU_FATAL_ERROR;
+        }
+    }
+
+    if (ret == WOLFCLU_SUCCESS) {
+        p = out;
+        full = wolfSSL_d2i_PrivateKey(EVP_PKEY_DILITHIUM, NULL, &p, outSz);
+        if (full == NULL) {
+            wolfCLU_LogError("Unable to load the ML-DSA key with its "
+                    "public key");
+            ret = WOLFCLU_FATAL_ERROR;
+        }
+    }
+
+    if (ret == WOLFCLU_SUCCESS) {
+        wolfSSL_EVP_PKEY_free(*pkey);
+        *pkey = full;
+    }
+
+    if (key != NULL) {
+        wc_MlDsaKey_Free(key);
+        XFREE(key, HEAP_HINT, DYNAMIC_TYPE_TMP_BUFFER);
+    }
+    if (out != NULL) {
+        wolfCLU_ForceZero(out, WC_MLDSA_87_BOTH_KEY_DER_SIZE);
+        XFREE(out, HEAP_HINT, DYNAMIC_TYPE_TMP_BUFFER);
+    }
+    if (der != NULL) {
+        /* a failed i2d can return a negative size; only zero real bytes */
+        if (derSz > 0) {
+            wolfCLU_ForceZero(der, (unsigned int)derSz);
+        }
+        XFREE(der, HEAP_HINT, DYNAMIC_TYPE_OPENSSL);
+    }
+#else
+    /* this wolfSSL has no wc_MlDsaKey_MakePublicKey (detected by configure or
+     * by the header macro), so the key is left as it was loaded. wolfSSL
+     * decides whether it can use the key. */
+    (void)pkey;
+#endif
+    return ret;
 }
 
 #endif /* !WOLFCLU_NO_FILESYSTEM */

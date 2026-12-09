@@ -23,7 +23,8 @@ TEST_EXTENSIONS = .sh .py
 PY_LOG_COMPILER = $(PYTHON)
 AM_TESTS_ENVIRONMENT = \
     WOLFCLU_BUILDDIR='$(abs_top_builddir)'; export WOLFCLU_BUILDDIR; \
-    WOLFCLU_SRCDIR='$(abs_top_srcdir)'; export WOLFCLU_SRCDIR;
+    WOLFCLU_SRCDIR='$(abs_top_srcdir)'; export WOLFCLU_SRCDIR; \
+    WOLFCLU_MLDSA_DERIVE='@WOLFCLU_MLDSA_DERIVE@'; export WOLFCLU_MLDSA_DERIVE;
 
 #includes additional rules from aminclude.am
 @INC_AMINCLUDE@

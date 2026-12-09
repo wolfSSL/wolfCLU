@@ -112,6 +112,42 @@ class PkeyTest(unittest.TestCase):
             self.assertIn("BEGIN PUBLIC KEY", f.read())
 
 
+_PUBOUT_OK = {}
+
+
+def _require_mldsa_pubout(test):
+    """Skip unless this wolfSSL can export an ML-DSA public key.
+
+    Some wolfSSL releases with ML-DSA cannot export the public key of a
+    fixture (wolfSSL 5.9.4 without derivation fails in
+    wc_MlDsaKey_PublicKeyToDer). A `make check` run gets the answer
+    configure computed via WOLFCLU_MLDSA_DERIVE, so a regression in
+    wolfCLU's derivation path fails the tests instead of skipping. When
+    run outside `make check`, probe the binary and only treat a clean
+    wolfCLU/wolfSSL unsupported-export exit (not a crash) as missing.
+    """
+    if "ok" not in _PUBOUT_OK:
+        flag = os.environ.get("WOLFCLU_MLDSA_DERIVE")
+        if flag in ("0", "1"):
+            _PUBOUT_OK["ok"] = (flag == "1")
+        else:
+            fixture = os.path.join(CERTS_DIR, "mldsa", "mldsa44-key.pem")
+            r = run_wolfssl("pkey", "-in", fixture, "-pubout")
+            if r.returncode == 0:
+                _PUBOUT_OK["ok"] = True
+            elif (r.returncode & 0xFF) == 255 and (
+                    not_compiled_in(r) or
+                    "Error getting pubkey" in (r.stdout + r.stderr) or
+                    "Unable to" in (r.stdout + r.stderr)):
+                _PUBOUT_OK["ok"] = False
+            else:
+                test.fail("unexpected error probing ML-DSA pubout "
+                          "(rc=%d): %s" % (r.returncode, r.stdout + r.stderr))
+    if not _PUBOUT_OK["ok"]:
+        test.skipTest("this wolfSSL cannot export ML-DSA public keys "
+                      "(pkey -pubout fails on the fixture key)")
+
+
 class PkeyMlDsaTest(unittest.TestCase):
     """ML-DSA PEM<->DER conversion through `wolfssl pkey`."""
 
@@ -179,6 +215,8 @@ class PkeyMlDsaTest(unittest.TestCase):
         """ML-DSA private and public keys survive DER->PEM->DER."""
         for src, stem, pubin in self._file_matrix():
             with self.subTest(key=src):
+                if pubin:
+                    _require_mldsa_pubout(self)
                 pem, der = stem + ".pem", stem + ".der"
                 self._cleanup(pem, der)
 
@@ -210,6 +248,7 @@ class PkeyMlDsaTest(unittest.TestCase):
 
     def test_pubout_from_private_key(self):
         """ML-DSA -pubout only outputs the public key."""
+        _require_mldsa_pubout(self)
         priv = os.path.join(CERTS_DIR, "mldsa", "mldsa44-key.pem")
         pub = os.path.join(CERTS_DIR, "mldsa", "mldsa44-keyPub.der")
         out = "pkey-mldsa44-pubout.der"
@@ -223,6 +262,7 @@ class PkeyMlDsaTest(unittest.TestCase):
 
     def test_pubout_and_pubin_pem(self):
         """ML-DSA -pubout and -pubin PEM->PEM output the public key."""
+        _require_mldsa_pubout(self)
         priv = os.path.join(CERTS_DIR, "mldsa", "mldsa44-key.pem")
         with open(os.path.join(CERTS_DIR, "mldsa", "mldsa44-keyPub.der"),
                   "rb") as f:
