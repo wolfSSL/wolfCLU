@@ -9,8 +9,9 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import (CERTS_DIR, is_fips, not_compiled_in, run_wolfssl,
-                          test_main, truncate_sparse)
+from wolfclu_test import (CERTS_DIR, below_min_sig_hash, is_fips,
+                          not_compiled_in, run_wolfssl, test_main,
+                          truncate_sparse)
 
 DGST_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -43,6 +44,8 @@ class DgstVerifyTest(unittest.TestCase):
                         os.path.join(CERTS_DIR, "server-key.der"))
         if not_compiled_in(r):
             self.skipTest("MD5 not compiled into wolfSSL")
+        if below_min_sig_hash(r):
+            self.skipTest("MD5 below the minimum signature hash")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_verify_sha256_ecc(self):
@@ -92,12 +95,13 @@ class DgstVerifyTest(unittest.TestCase):
         """Sign/verify round-trip for each supported hash algorithm.
 
         Covers the per-algorithm digest-selection branches in
-        clu_dgst_setup.c. -md5 is skipped under FIPS, and any algorithm
-        the linked wolfSSL build omits is skipped.
+        clu_dgst_setup.c. -md5 is skipped under FIPS, as is any algorithm
+        the build omits or that is weaker than the minimum signature hash of
+        the wolfSSL build.
         """
         algs = ["sha", "sha224", "sha256", "sha384", "sha512"]
         if not is_fips():
-            algs.append("md5")
+            algs.insert(0, "md5")
         input_file = os.path.join(CERTS_DIR, "server-key.der")
 
         for alg in algs:
@@ -111,6 +115,9 @@ class DgstVerifyTest(unittest.TestCase):
                 if not_compiled_in(r):
                     self.skipTest(
                         "{} not compiled into wolfSSL".format(alg))
+                if below_min_sig_hash(r):
+                    self.skipTest(
+                        "{} below the minimum signature hash".format(alg))
                 self.assertEqual(r.returncode, 0, r.stderr)
 
                 r = run_wolfssl("dgst", "-" + alg, "-verify",
