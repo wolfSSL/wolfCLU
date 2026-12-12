@@ -316,6 +316,24 @@ static int wolfCLU_dgstHmac(WOLFSSL_BIO* dataBio, char* hmacKey,
 }
 
 
+/* after a failed sign or verify, log if 'hashType' has a smaller digest than
+ * WC_SIG_MIN_HASH_TYPE */
+static void wolfCLU_logMinSigHash(enum wc_HashType hashType)
+{
+#ifdef WC_SIG_MIN_HASH_TYPE
+    int minSz  = wc_HashGetDigestSize(WC_SIG_MIN_HASH_TYPE);
+    int hashSz = wc_HashGetDigestSize(hashType);
+
+    if (minSz > 0 && hashSz > 0 && hashSz < minSz) {
+        wolfCLU_LogError("Hash is shorter than the minimum signature hash "
+                "allowed by this wolfSSL build");
+    }
+#else
+    (void)hashType;
+#endif
+}
+
+
 /* create or verify a signature over the data in dataBio using the key in
  * pubKeyBio. When signing the signature is written to outFile, otherwise the
  * signature is read from sigFile and verified.
@@ -461,10 +479,7 @@ static int wolfCLU_dgstSignVerify(WOLFSSL_BIO* dataBio, WOLFSSL_BIO* pubKeyBio,
         }
         else {
             wolfCLU_LogError("Verification failure");
-            if (hashType == WC_HASH_TYPE_MD5 && verifyRet == BAD_FUNC_ARG) {
-                WOLFCLU_LOG(WOLFCLU_L0,
-                    "Note: MD5 below default min sig hash on wolfSSL > 5.9.1");
-            }
+            wolfCLU_logMinSigHash(hashType);
             ret = WOLFCLU_FATAL_ERROR;
         }
     }
@@ -503,10 +518,7 @@ static int wolfCLU_dgstSignVerify(WOLFSSL_BIO* dataBio, WOLFSSL_BIO* pubKeyBio,
                     digest, digestSz, sig, &sigSz, key, keySz, &rng);
             if (signRet != 0) {
                 wolfCLU_LogError("Error getting signature");
-                if (hashType == WC_HASH_TYPE_MD5 && signRet == BAD_FUNC_ARG) {
-                    WOLFCLU_LOG(WOLFCLU_L0,
-                        "Note: MD5 below default min sig hash on wolfSSL > 5.9.1");
-                }
+                wolfCLU_logMinSigHash(hashType);
                 ret = WOLFCLU_FATAL_ERROR;
             }
         }

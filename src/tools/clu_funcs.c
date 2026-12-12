@@ -709,15 +709,26 @@ int wolfCLU_version(void)
 {
 #ifdef HAVE_FIPS
     const char *isFIPS = " FIPS";
+    const char *fipsVersion = wolfCrypt_GetVersion_fips();
 #else
     const char *isFIPS = "";
+#endif
+#if defined(WOLFSSL_FIPS_DEV)
+    const char *fipsBuild = " (dev)";
+#elif defined(WOLFSSL_FIPS_READY)
+    const char *fipsBuild = " (ready)";
+#else
+    const char *fipsBuild = "";
 #endif
 
     WOLFCLU_LOG(WOLFCLU_L0, "You are using version %s of the wolfssl Command Line Utility."
         , CLUWOLFSSL_VERSION_STRING);
-    WOLFCLU_LOG(WOLFCLU_L0, "Linked to wolfSSL version %s%s",
-        LIBWOLFSSL_VERSION_STRING, isFIPS);
+    WOLFCLU_LOG(WOLFCLU_L0, "Linked to wolfSSL version %s%s%s",
+        LIBWOLFSSL_VERSION_STRING, isFIPS, fipsBuild);
 #ifdef HAVE_FIPS
+    if (fipsVersion != NULL) {
+        WOLFCLU_LOG(WOLFCLU_L0, "FIPS module version: %s", fipsVersion);
+    }
     WOLFCLU_LOG(WOLFCLU_L0, "In FIPS builds there are algorithm restrictions "
         "such as use of DES");
 #endif

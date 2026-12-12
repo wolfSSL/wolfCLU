@@ -34,7 +34,8 @@ jobs:
 
     name: ${{ matrix.os }} ${{ matrix.sanitize && 'ASAN' || '' }} (${{ matrix.config }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # the macOS ASAN tests run longer than 10 minutes
+    timeout-minutes: ${{ (matrix.os == 'macos-latest' && matrix.sanitize) && 20 || 10 }}
 
     steps:
       - uses: actions/checkout@v4

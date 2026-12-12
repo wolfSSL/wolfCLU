@@ -111,6 +111,13 @@ def not_compiled_in(result):
         result.stdout + result.stderr)
 
 
+def below_min_sig_hash(result):
+    """True when wolfCLU's sign or verify failed because the hash is weaker
+    than the minimum signature hash of the linked wolfSSL build.
+    """
+    return "minimum signature hash allowed" in (result.stdout + result.stderr)
+
+
 def make_sparse(fileobj):
     """Mark an open file as sparse on Windows before it is extended.
 
@@ -195,6 +202,9 @@ def test_main():
     result = prog.result
     if not result.wasSuccessful():
         sys.exit(1)
-    if result.testsRun == 0 or len(result.skipped) == result.testsRun:
+    # result.skipped also lists skipped subtests, but testsRun counts each
+    # test method once, so only compare whole-test skips
+    skipped = [t for t, _ in result.skipped if not hasattr(t, "test_case")]
+    if result.testsRun == 0 or len(skipped) == result.testsRun:
         sys.exit(77)
     sys.exit(0)

@@ -48,8 +48,10 @@ Verify a signature over the file "test":
 .br
 wolfssl dgst -sha256 -signature test.sig -verify key.pem test
 .SH NOTES
-Available only when wolfSSL is built with filesystem support. On wolfSSL
-later than 5.9.1, MD5 is below the default minimum signature hash.
+Available only when wolfSSL is built with filesystem support. wolfSSL builds
+can set a minimum signature hash, by default SHA-256. Signing or verifying
+with a shorter digest, such as -md5, -sha or -sha224 under that default,
+fails and dgst reports that the hash is shorter than the minimum allowed.
 .SH SEE ALSO
 .BR wolfssl-hash(1) ", " wolfssl-sign_verify(1) ", " wolfssl-genkey(1)
 .SH BUGS
