@@ -853,6 +853,54 @@ class TestCAMlDsa(unittest.TestCase):
         self.assertNotIn("Sanitizer", r.stderr)
         self.assertFalse(os.path.exists(out), "output written on failure")
 
+    def test_mldsa_subject_key_id_hash(self):
+        """subjectKeyIdentifier=hash works for each ML-DSA subject level."""
+        ca_key, ca_cert, _, _ = self._make_ca_and_csr()
+        conf = _tmp("ca_mldsa_skid.conf")
+        self._clean(conf)
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"""\
+[ ca ]
+default_ca = CA_default
+
+[ usr_cert ]
+subjectKeyIdentifier=hash
+
+[ CA_default ]
+new_certs_dir = {_R}
+default_days = 30
+""")
+
+        for n in (44, 65, 87):
+            with self.subTest(level=n):
+                key = _tmp("tmp_mldsa_skid%d-key.pem" % n)
+                csr = _tmp("tmp_mldsa_skid%d.csr" % n)
+                leaf_name = "tmp_mldsa_skid%d_leaf.pem" % n
+                leaf = _tmp(leaf_name)
+                self._clean(key, csr, leaf)
+
+                r = run_wolfssl("pkcs8", "-in",
+                                os.path.join(CERTS_DIR, "mldsa",
+                                             "mldsa%d_seed-only.der" % n),
+                                "-inform", "der", "-outform", "pem",
+                                "-out", key)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+                r = run_wolfssl("req", "-new", "-key", key,
+                                "-subj", "O=Example/CN=leaf", "-out", csr)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+                r = run_wolfssl("ca", "-config", conf,
+                                "-extensions", "usr_cert", "-in", csr,
+                                "-keyfile", ca_key, "-cert", ca_cert,
+                                "-out", leaf_name)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+                # a failed hash only logs, so check the extension made it in
+                r = run_wolfssl("x509", "-in", leaf, "-text", "-noout")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("Subject Key Identifier", r.stdout)
+
 
 
 class TestCAConfigLoadFailure(unittest.TestCase):

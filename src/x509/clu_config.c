@@ -25,6 +25,10 @@
 #include <wolfclu/x509/clu_parse.h>
 #include <wolfclu/x509/clu_x509_sign.h>
 
+#ifdef HAVE_DILITHIUM
+    #include <wolfssl/wolfcrypt/dilithium.h>
+#endif  /* HAVE_DILITHIUM */
+
 #ifndef WOLFCLU_NO_FILESYSTEM
 
 /* return WOLFCLU_SUCCESS on success */
@@ -146,6 +150,64 @@ static WOLFSSL_X509_EXTENSION* wolfCLU_parseBasicConstraint(char* in, int crit)
 }
 
 
+#ifdef HAVE_DILITHIUM
+/* decode the ML-DSA public key of 'pkey', whose OID sum is 'oid', and set
+ * 'keyType' for wc_SetSubjectKeyIdFromPublicKey_ex
+ * returns a new key on success and NULL on failure */
+static dilithium_key* wolfCLU_MlDsaKeyFromPKEY(WOLFSSL_EVP_PKEY* pkey,
+        int oid, int* keyType)
+{
+    dilithium_key* key;
+    unsigned char* der = NULL;
+    int    derSz;
+    word32 idx = 0;
+    int    level;
+    int    ret;
+
+    switch (oid) {
+        case ML_DSA_LEVEL2k:
+            level    = WC_ML_DSA_44;
+            *keyType = ML_DSA_LEVEL2_TYPE;
+            break;
+        case ML_DSA_LEVEL3k:
+            level    = WC_ML_DSA_65;
+            *keyType = ML_DSA_LEVEL3_TYPE;
+            break;
+        case ML_DSA_LEVEL5k:
+            level    = WC_ML_DSA_87;
+            *keyType = ML_DSA_LEVEL5_TYPE;
+            break;
+        default:
+            return NULL;
+    }
+
+    key = (dilithium_key*)XMALLOC(sizeof(dilithium_key), HEAP_HINT,
+            DYNAMIC_TYPE_DILITHIUM);
+    if (key == NULL) {
+        return NULL;
+    }
+    if (wc_dilithium_init(key) != 0) {
+        XFREE(key, HEAP_HINT, DYNAMIC_TYPE_DILITHIUM);
+        return NULL;
+    }
+
+    derSz = wolfSSL_i2d_PUBKEY(pkey, &der);
+    ret = (derSz > 0) ? wc_dilithium_set_level(key, level) : BAD_FUNC_ARG;
+    if (ret == 0) {
+        ret = wc_Dilithium_PublicKeyDecode(der, &idx, key, (word32)derSz);
+    }
+    XFREE(der, HEAP_HINT, DYNAMIC_TYPE_OPENSSL);
+
+    if (ret != 0) {
+        wc_dilithium_free(key);
+        XFREE(key, HEAP_HINT, DYNAMIC_TYPE_DILITHIUM);
+        key = NULL;
+    }
+    return key;
+}
+#endif /* HAVE_DILITHIUM */
+
+
 static WOLFSSL_X509_EXTENSION* wolfCLU_parseSubjectKeyID(char* str, int crit,
         WOLFSSL_X509* x509)
 {
@@ -165,6 +227,9 @@ static WOLFSSL_X509_EXTENSION* wolfCLU_parseSubjectKeyID(char* str, int crit,
             WOLFSSL_ASN1_STRING *data;
             int  keyType;
             void *key = NULL;
+#ifdef HAVE_DILITHIUM
+            dilithium_key* mldsaKey = NULL;
+#endif
 
             XMEMSET(&cert, 0, sizeof(Cert));
             keyType = wolfSSL_X509_get_pubkey_type(x509);
@@ -185,6 +250,19 @@ static WOLFSSL_X509_EXTENSION* wolfCLU_parseSubjectKeyID(char* str, int crit,
                     key = pkey->ecc->internal;
                     keyType = ECC_TYPE;
                     break;
+
+#ifdef HAVE_DILITHIUM
+                case ML_DSA_LEVEL2k:
+                case ML_DSA_LEVEL3k:
+                case ML_DSA_LEVEL5k:
+                    mldsaKey = wolfCLU_MlDsaKeyFromPKEY(pkey, keyType,
+                            &keyType);
+                    if (mldsaKey == NULL) {
+                        wolfCLU_LogError("error decoding ML-DSA public key");
+                    }
+                    key = mldsaKey;
+                    break;
+#endif
 
                 default:
                     wolfCLU_LogError("key type not yet supported");
@@ -207,6 +285,12 @@ static WOLFSSL_X509_EXTENSION* wolfCLU_parseSubjectKeyID(char* str, int crit,
                     wolfSSL_ASN1_STRING_free(data);
                 }
             }
+#ifdef HAVE_DILITHIUM
+            if (mldsaKey != NULL) {
+                wc_dilithium_free(mldsaKey);
+                XFREE(mldsaKey, HEAP_HINT, DYNAMIC_TYPE_DILITHIUM);
+            }
+#endif
 	    wolfSSL_EVP_PKEY_free(pkey);
         }
     }
