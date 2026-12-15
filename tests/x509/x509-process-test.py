@@ -10,7 +10,8 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import WOLFSSL_BIN, CERTS_DIR, run_wolfssl, test_main
+from wolfclu_test import (WOLFSSL_BIN, CERTS_DIR, has_mldsa, run_wolfssl,
+                          test_main)
 
 TESTS_X509_DIR = os.path.dirname(os.path.abspath(__file__))
 HAS_OPENSSL = shutil.which("openssl") is not None
@@ -577,11 +578,7 @@ class TestX509MlDsaText(unittest.TestCase):
                 if "disable-filesystem" in f.read():
                     raise unittest.SkipTest("filesystem support disabled")
 
-        r = run_wolfssl("genkey", "ml-dsa", "-level", "2", "-out",
-                        "mldsa509-probe", "-output", "keypair",
-                        "-outform", "pem")
-        _cleanup("mldsa509-probe.priv", "mldsa509-probe.pub")
-        if r.returncode != 0 or "not enabled" in (r.stdout + r.stderr):
+        if not has_mldsa():
             raise unittest.SkipTest("ML-DSA support not compiled in")
 
     def _text(self, *extra):
