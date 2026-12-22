@@ -7,7 +7,8 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wolfclu_test import WOLFSSL_BIN, CERTS_DIR, run_wolfssl, test_main
+from wolfclu_test import (WOLFSSL_BIN, CERTS_DIR, has_mldsa, run_wolfssl,
+                          test_main)
 
 # Use absolute forward-slash paths so wolfSSL recognizes them as absolute.
 # Temporary artefacts go under the build directory (CWD under automake),
@@ -440,6 +441,17 @@ class TestCAKeyMismatch(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("LeakSanitizer", r.stderr)
 
+    def test_no_ca_key(self):
+        """No -keyfile and no config: fail without writing a cert."""
+        out_name = "test_ca_nokey.pem"
+        out = _tmp(out_name)
+        self.addCleanup(lambda: _cleanup(out))
+        r = run_wolfssl("ca", "-in", self.csr, "-out", out_name,
+                        "-cert", os.path.join(CERTS_DIR, "ca-cert.pem"))
+        self.assertGreater(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(out), "output written on failure")
+        self.assertNotIn("LeakSanitizer", r.stderr)
+
 
 
 class TestCAUniqueSubjectAndSerial(unittest.TestCase):
@@ -741,6 +753,185 @@ class TestCAChimera(unittest.TestCase):
             "-subjkey", os.path.join(CERTS_DIR, "server-ecc-key.pem"),
             "-cert", ca_chimera, "-out", server_chimera_name)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+
+class TestCAMlDsa(unittest.TestCase):
+    """ca signing a request with an ML-DSA CA key."""
+
+    @classmethod
+    def setUpClass(cls):
+        config_log = os.path.join(".", "config.log")
+        if os.path.isfile(config_log):
+            with open(config_log, "r") as f:
+                if "disable-filesystem" in f.read():
+                    raise unittest.SkipTest("filesystem support disabled")
+
+        # the keys are converted with pkcs8
+        r = run_wolfssl("pkcs8", "-in",
+                        os.path.join(CERTS_DIR, "server-keyEnc.pem"),
+                        "-passin", "pass:yassl123")
+        if "Recompile wolfSSL with PKCS8 support" in (r.stdout + r.stderr):
+            raise unittest.SkipTest("PKCS8 support not compiled in")
+
+        if not has_mldsa():
+            raise unittest.SkipTest("ML-DSA support not compiled in")
+
+    def _clean(self, *files):
+        for f in files:
+            self.addCleanup(lambda p=f: _cleanup(p))
+
+    def _make_ca_and_csr(self):
+        """ML-DSA-87 self-signed CA and an ML-DSA-44 request.
+        Returns (ca_key, ca_cert, csr, leaf_key)."""
+        ca_key = _tmp("tmp_mldsa_ca-key.pem")
+        leaf_key = _tmp("tmp_mldsa_leaf-key.pem")
+        ca_cert = _tmp("tmp_mldsa_ca.pem")
+        csr = _tmp("tmp_mldsa_leaf.csr")
+        self._clean(ca_key, leaf_key, ca_cert, csr)
+
+        # seed-form keys, so req can derive the public key
+        for n, out in ((87, ca_key), (44, leaf_key)):
+            r = run_wolfssl("pkcs8", "-in",
+                            os.path.join(CERTS_DIR, "mldsa",
+                                         "mldsa%d_seed-only.der" % n),
+                            "-inform", "der", "-outform", "pem", "-out", out)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("req", "-new", "-x509", "-key", ca_key,
+                        "-subj", "O=Example/CN=ca", "-days", "30",
+                        "-out", ca_cert)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("req", "-new", "-key", leaf_key,
+                        "-subj", "O=Example/CN=leaf", "-out", csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        return ca_key, ca_cert, csr, leaf_key
+
+    def test_mldsa_ca_signs_request(self):
+        """ML-DSA CA signs an ML-DSA request into a verifiable cert."""
+        ca_key, ca_cert, csr, _ = self._make_ca_and_csr()
+        leaf_name = "tmp_mldsa_leaf.pem"
+        leaf = _tmp(leaf_name)
+        self._clean(leaf)
+
+        r = run_wolfssl("ca", "-in", csr, "-keyfile", ca_key,
+                        "-cert", ca_cert, "-days", "30", "-out", leaf_name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        # output must parse as a certificate issued by the CA
+        r = run_wolfssl("x509", "-in", leaf, "-issuer", "-noout")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("CN=ca", r.stdout)
+
+        r = run_wolfssl("verify", "-CAfile", ca_cert, leaf)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_mldsa_ca_key_mismatch(self):
+        """An ML-DSA key that is not the CA cert's is rejected, not used
+        to sign a cert that fails verification."""
+        _, ca_cert, csr, _ = self._make_ca_and_csr()
+        other_der = _tmp("tmp_mldsa_other-key.der")
+        other_key = _tmp("tmp_mldsa_other-key.pem")
+        out_name = "tmp_mldsa_mismatch.pem"
+        out = _tmp(out_name)
+        self._clean(other_der, other_key, out)
+
+        with open(os.path.join(CERTS_DIR, "mldsa",
+                               "mldsa87_seed-only.der"), "rb") as f:
+            der = f.read()
+        with open(other_der, "wb") as f:
+            f.write(der[:-1] + bytes([der[-1] ^ 0x01]))
+        r = run_wolfssl("pkcs8", "-in", other_der, "-inform", "der",
+                        "-outform", "pem", "-out", other_key)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("ca", "-in", csr, "-keyfile", other_key,
+                        "-cert", ca_cert, "-days", "30", "-out", out_name)
+        self.assertGreater(r.returncode, 0, r.stderr)
+        self.assertNotIn("Sanitizer", r.stderr)
+        self.assertFalse(os.path.exists(out), "output written on failure")
+
+
+
+class TestCAConfigLoadFailure(unittest.TestCase):
+    """ca -config that fails to load must fail cleanly, not crash."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.csr = _tmp("ca_nocertsdir.csr")
+        r = run_wolfssl("req", "-key",
+                        os.path.join(CERTS_DIR, "server-key.pem"),
+                        "-subj",
+                        "/O=wolfSSL/C=US/ST=MT/L=Bozeman/CN=wolfSSL/OU=org-unit",
+                        "-out", cls.csr)
+        assert r.returncode == 0, "CSR creation failed: " + r.stderr
+
+    @classmethod
+    def tearDownClass(cls):
+        _cleanup(cls.csr)
+
+    def _run(self, conf_text):
+        conf = _tmp("ca_nocertsdir.conf")
+        out_name = "test_ca_nocertsdir.pem"
+        out = _tmp(out_name)
+        self.addCleanup(lambda: _cleanup(conf, out))
+        with open(conf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(conf_text)
+
+        r = run_wolfssl("ca", "-config", conf,
+                        "-in", self.csr, "-out", out_name,
+                        "-keyfile", os.path.join(CERTS_DIR, "ca-key.pem"),
+                        "-cert", os.path.join(CERTS_DIR, "ca-cert.pem"))
+        # a signal gives a negative returncode
+        self.assertGreater(r.returncode, 0, r.stderr)
+        self.assertNotIn("Sanitizer", r.stderr)
+        self.assertFalse(os.path.exists(out), "output written on failure")
+
+    def test_missing_ca_section(self):
+        self._run("[ ca ]\ndefault_ca = CA_default\n")
+
+    def test_missing_new_certs_dir(self):
+        self._run(f"""\
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+database = {_R}/index.txt
+serial   = {_R}/serial-file-test
+default_days = 365
+""")
+
+    def _run_with(self, line):
+        """new_certs_dir is set, so loading reaches 'line'."""
+        self._run(f"""\
+[ ca ]
+default_ca = CA_default
+
+[ CA_default ]
+new_certs_dir = {_R}
+{line}
+""")
+
+    def test_database_unopenable(self):
+        self._run_with(f"database = {_R}/no-such-dir/index.txt")
+
+    def test_certificate_missing(self):
+        self._run_with(f"certificate = {_R}/no-such-ca-cert.pem")
+
+    def test_serial_missing(self):
+        self._run_with(f"serial = {_R}/no-such-serial")
+
+    def test_private_key_missing(self):
+        self._run_with(f"private_key = {_R}/no-such-ca-key.pem")
+
+    def test_private_key_unparsable(self):
+        junk = _tmp("ca_junk-key.pem")
+        self.addCleanup(lambda: _cleanup(junk))
+        with open(junk, "w", encoding="utf-8") as f:
+            f.write("not a private key\n")
+        self._run_with(f"private_key = {junk}")
 
 
 
