@@ -157,6 +157,11 @@ int wolfCLU_PKCS8(int argc, char** argv)
                 /* do nothing. */
                 (void)ret;
         }
+
+        /* stop on fatal error so a later option can't overwrite ret */
+        if (ret != WOLFCLU_SUCCESS) {
+            break;
+        }
     }
 
     /* currently only supporting PKCS8 parsing, input is expected */
@@ -260,6 +265,7 @@ int wolfCLU_PKCS8(int argc, char** argv)
         if (outForm == DER_FORM) {
             unsigned char *der = NULL;
             int derSz = 0;
+            int derType = DYNAMIC_TYPE_OPENSSL;
 
             derSz = wolfCLU_pKeytoPriKey(pkey, &der);
 
@@ -283,6 +289,7 @@ int wolfCLU_PKCS8(int argc, char** argv)
                     p8 = wolfSSL_EVP_PKEY2PKCS8(tradKey);
                     if (p8 != NULL) {
                         derSz = wolfSSL_i2d_PKCS8_PKEY(p8, &der);
+                        derType = DYNAMIC_TYPE_ASN1; /* i2d uses ASN1 hint */
                         wolfSSL_EVP_PKEY_free(p8);
                     }
                     wolfSSL_EVP_PKEY_free(tradKey);
@@ -304,7 +311,7 @@ int wolfCLU_PKCS8(int argc, char** argv)
                 if (derSz > 0) {
                     wolfCLU_ForceZero(der, (unsigned int)derSz);
                 }
-                XFREE(der, HEAP_HINT, DYNAMIC_TYPE_OPENSSL);
+                XFREE(der, HEAP_HINT, derType);
             }
         }
 
