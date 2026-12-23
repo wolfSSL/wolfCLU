@@ -1,3 +1,86 @@
+# wolfCLU v0.3.0 (Dec 23, 2026)
+
+### New Features
+- Refactor the hash and dgst commands from one-shot to streaming so arbitrarily
+  large inputs are processed incrementally by @rlm2002 (PR 225)
+- Add manpages for all wolfCLU commands by @stenslae (PR 239)
+- Add an ML-DSA sign and verify command by @stenslae (PR 245)
+- Support the -addext option in the req command for adding extensions such as
+  subjectAltName by @lealem47 (PR 247)
+- Add HMAC support to the dgst command by @aidankeefe2022 (PR 257)
+- Support inline subjectAltName parsing in the ca command by @stenslae (PR 259)
+- Refactor all subcommand Setup functions onto the shared GetOpt parser with
+  standardized error codes by @aidankeefe2022 (PR 260)
+- Add contribution guidance in a new CONTRIBUTING.md by @dgarske (PR 284)
+- Add -verify_hostname and -verify_ip options to the s_client command by
+  @yosuke-wolfssl (PR 293)
+- Add ML-DSA (mldsa) support to the pkey, pkcs8, and x509 commands by
+  @sebastian-carpenter (PR 299)
+
+### Fixes and Enhancements
+- Zero out the password field once it is no longer needed by @aidankeefe2022
+  (PR 230)
+- Fix a scan-build static analysis warning by @JacobBarthelmeh (PR 231)
+- Handle an empty string as an explicit null pointer to avoid an out-of-bounds
+  read by @aidankeefe2022 (PR 232)
+- Audit wc_FreeRng usage for incorrect zero initialization by @stenslae (PR 233)
+- Fix a heap over-read by @aidankeefe2022 (PR 234)
+- Fix an integer overflow by @stenslae (PR 235)
+- Fix OCSP port truncation by @stenslae (PR 236)
+- Guard XFTELL and XFSEEK return values to avoid failures by @aidankeefe2022
+  (PR 237)
+- Close the file descriptor in an error path to fix a file descriptor leak by
+  @aidankeefe2022 (PR 238)
+- Remove unused code and fix a compiler error when XMSS is enabled by
+  @aidankeefe2022 (PR 240)
+- Refactor HexToBin to reduce the number of code paths by @aidankeefe2022
+  (PR 241)
+- Improve rand command argument parsing by @stenslae (PR 242)
+- Add unit tests to increase code coverage by @aidankeefe2022 (PR 243)
+- Fix URI subjectAltName validation by @stenslae (PR 244)
+- Fix an integer overflow by @aidankeefe2022 (PR 246)
+- Remove redundant non-ASAN tests to speed up CI by @aidankeefe2022 (PR 248)
+- Speed up the Windows CI job by @aidankeefe2022 (PR 249)
+- Fix high-severity issues found by Fenrir fuzz testing by @aidankeefe2022
+  (PR 250)
+- Additional Fenrir fuzz testing fixes by @aidankeefe2022 (PR 252)
+- Return a non-zero status on verify failures and fix a stdin keySize clobber
+  by @julek-wolfssl (PR 254)
+- Further Fenrir fuzz testing fixes by @aidankeefe2022 (PR 255)
+- Fail the enc command on an unsupported -pass source instead of using an empty
+  password by @julek-wolfssl (PR 256)
+- Spelling cleanup throughout wolfCLU by @philljj (PR 262)
+- Plug a pkey/ca leak in the CA setup error paths by @MarkAtwood (PR 266)
+- Wipe the DH private key from the stack by @MarkAtwood (PR 267)
+- Zeroize the EC private-key DER before freeing it by @MarkAtwood (PR 269)
+- Zeroize DSA private key buffers by @MarkAtwood (PR 270)
+- Free the RNG on encrypt error paths by @MarkAtwood (PR 271)
+- Fix generic bugs and memory leaks and migrate to wc_ForceZero by @stenslae
+  (PR 274)
+- Fix the build on MSYS2 by @sebastian-carpenter (PR 277)
+- Remove an unnecessary memset in clu_sign.c by @aidankeefe2022 (PR 279)
+- Protect against a null dereference and zero sensitive memory by
+  @aidankeefe2022 (PR 280)
+- Remove a double free by @aidankeefe2022 (PR 281)
+- Fix error handling in the crypto setup path by @aidankeefe2022 (PR 282)
+- Allow FIPS builds without ED25519 and MD5 by @lealem47 (PR 283)
+- Use XINET_PTON to check whether a peer is a DNS name or an IP by
+  @aidankeefe2022 (PR 287)
+- Fix error handling in client.c by @aidankeefe2022 (PR 288)
+- Ensure a REQ is parsed as a request by @aidankeefe2022 (PR 289)
+- Read the signed certificate DER from the x509 object by @yosuke-wolfssl
+  (PR 292)
+- Create private key output files with 0600 permissions on POSIX and fix
+  several CLI correctness bugs across s_server, x509, req, pkcs8, and enc by
+  @julek-wolfssl (PR 298)
+- Move the wolfSSL_Init() call earlier to fix a segfault on Windows by
+  @lealem47 (PR 301)
+- Link the libraries a static libwolfssl.a needs when configured with
+  --with-wolfssl by @kaleb-himes (PR 303)
+- Build fixes for XMSS_VERIFY_ONLY and FIPS v7+ by @lealem47 (PR 304)
+- Address various issues with the ca command by @sebastian-carpenter (PR 312)
+- Fix failing digest tests under FIPS by @sebastian-carpenter (PR 313)
+
 # wolfCLU v0.2.0 (May 28, 2026)
 
 ### New Features
