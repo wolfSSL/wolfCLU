@@ -1154,6 +1154,13 @@ XFILE wolfCLU_FileOpenOwner(const char* fileName)
     if (fd < 0) {
         return XBADFILE;
     }
+    /* O_CREAT only applies the mode when creating the file; force owner-only
+     * permissions so re-opening a pre-existing, more permissive file does not
+     * leave the new key material world-readable */
+    if (fchmod(fd, S_IRUSR | S_IWUSR) != 0) {
+        XCLOSE(fd);
+        return XBADFILE;
+    }
     file = XFDOPEN(fd, "wb");
     if (file == XBADFILE) {
         XCLOSE(fd);

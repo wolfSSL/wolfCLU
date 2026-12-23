@@ -113,10 +113,11 @@ static int wolfCLU_parsePathLen(const char* str, int* pathLen)
         if (*str < '0' || *str > '9') {
             return WOLFCLU_FATAL_ERROR;
         }
-        val = val * 10 + (*str - '0');
-        if (val > WOLFCLU_MAX_PATH_LEN) {
+        /* bound check before multiplying to avoid signed overflow */
+        if (val > (WOLFCLU_MAX_PATH_LEN - (*str - '0')) / 10) {
             return WOLFCLU_FATAL_ERROR;
         }
+        val = val * 10 + (*str - '0');
     }
     *pathLen = val;
     return WOLFCLU_SUCCESS;

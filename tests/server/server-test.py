@@ -265,7 +265,8 @@ class ServerClientTest(unittest.TestCase):
                     self.assertNotIn("unable to get method", err,
                                      "s_server kept running without a "
                                      "method: " + err)
-                    self.skipTest("version {} compiled in".format(version))
+                    # version is compiled in; check the remaining versions
+                    continue
                 self.assertNotEqual(rc, 0, err)
                 self.assertIn("unable to get method", err)
                 self.assertNotIn("listening on port", err)

@@ -276,7 +276,15 @@ int wolfCLU_PKCS8(int argc, char** argv)
                 der   = NULL;
                 derSz = 0;
                 if (tradKey != NULL) {
-                    derSz = wolfSSL_i2d_PKCS8_PKEY(tradKey, &der);
+                    WOLFSSL_PKCS8_PRIV_KEY_INFO *p8;
+
+                    /* wrap the traditional key in a PKCS#8 PrivateKeyInfo
+                     * before encoding */
+                    p8 = wolfSSL_EVP_PKEY2PKCS8(tradKey);
+                    if (p8 != NULL) {
+                        derSz = wolfSSL_i2d_PKCS8_PKEY(p8, &der);
+                        wolfSSL_EVP_PKEY_free(p8);
+                    }
                     wolfSSL_EVP_PKEY_free(tradKey);
                 }
             }
