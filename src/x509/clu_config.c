@@ -205,10 +205,11 @@ static WOLFSSL_X509_EXTENSION* wolfCLU_parseBasicConstraint(char* in, int crit)
                     wolfCLU_LogError("out of memory parsing basicConstraints");
                     ret = WOLFCLU_FATAL_ERROR;
                 }
-                else {
-                    /* wolfSSL_X509_add_ext() reads the path length from the
-                     * length field */
-                    obj->pathlen->length = pathLen;
+                else if (wolfSSL_ASN1_INTEGER_set(obj->pathlen,
+                        (long)pathLen) != WOLFSSL_SUCCESS) {
+                    wolfCLU_LogError("error setting basicConstraints "
+                            "pathlen");
+                    ret = WOLFCLU_FATAL_ERROR;
                 }
             }
         }
