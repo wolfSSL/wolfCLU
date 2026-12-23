@@ -157,7 +157,9 @@ static int lng_index = 0;
  * the program is expected to terminate with the appropriate error code.
  */
 static void release(SSL_CTX* ctx, SSL* ssl, const char* msg){
-    if (SSL_is_init_finished(ssl)){
+    /* ssl may be NULL on early error paths (e.g. method or ctx creation
+     * failure), so it must be checked before it is dereferenced. */
+    if (ssl != NULL && SSL_is_init_finished(ssl)){
         SSL_shutdown(ssl);
     }
     SSL_free(ssl); ssl = NULL;

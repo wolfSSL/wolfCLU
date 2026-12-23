@@ -1136,7 +1136,8 @@ void wolfCLU_ForceZero(void* mem, unsigned int len)
 
 #ifndef NO_FILESYSTEM
 /* Open a file for binary write. On POSIX a new file is created with owner
- * only access (0600). An existing file is truncated and keeps its mode. */
+ * only access (0600), and an existing regular file is truncated and forced
+ * back to owner-only (0600) so key material is never left world-readable. */
 XFILE wolfCLU_FileOpenOwner(const char* fileName)
 {
     XFILE file;

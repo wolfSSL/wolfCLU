@@ -621,7 +621,9 @@ void wolfCLU_ForceZero(void* mem, unsigned int len);
 #ifndef NO_FILESYSTEM
 /**
  * @brief open a file for writing private data. On POSIX a new file is
- *  created with mode 0600. An existing file is truncated and keeps its mode.
+ *  created with mode 0600, and an existing regular file is truncated and
+ *  forced back to owner-only (0600) so key material is never left
+ *  world-readable.
  * @return file handle on success, XBADFILE on failure
  */
 XFILE wolfCLU_FileOpenOwner(const char* fileName);
@@ -631,7 +633,7 @@ XFILE wolfCLU_FileOpenOwner(const char* fileName);
  * @return new BIO on success, NULL on failure
  */
 WOLFSSL_BIO* wolfCLU_BioOpenOwner(const char* fileName);
-#endif
+#endif /* !NO_FILESYSTEM */
 
 /**
  * @brief example client
